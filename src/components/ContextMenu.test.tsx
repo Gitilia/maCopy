@@ -60,4 +60,22 @@ describe("ContextMenu", () => {
     expect(menu.style.left).toBe("200px");
     expect(menu.style.top).toBe("150px");
   });
+
+  it("hides Pin button when multiple items are selected", () => {
+    render(<ContextMenu {...defaultProps} selectedCount={3} />);
+    expect(screen.queryByText("Pin")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unpin")).not.toBeInTheDocument();
+  });
+
+  it("stops click propagation", () => {
+    const parentClick = vi.fn();
+    const { container } = render(
+      <div onClick={parentClick}>
+        <ContextMenu {...defaultProps} />
+      </div>
+    );
+    const menu = container.querySelector(".fixed")!;
+    fireEvent.click(menu);
+    expect(parentClick).not.toHaveBeenCalled();
+  });
 });

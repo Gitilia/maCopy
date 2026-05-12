@@ -64,23 +64,26 @@ pub fn save_window_size(db: State<'_, DbState>, width: i64, height: i64) -> Resu
         .map_err(|e| e.to_string())
 }
 
-/// Hide the window then simulate Cmd+V so the content pastes into the
-/// previously-focused app. The 150ms delay gives macOS time to refocus.
+/// Hide the window, wait for macOS to refocus the previous app,
+/// then simulate Cmd+V via AppleScript to paste the clipboard content.
+/// Requires Accessibility permission (System Settings → Privacy → Accessibility).
 #[tauri::command]
 pub async fn paste_and_refocus(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
 
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    // macOS needs time to refocus the previous application
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
 
-    // Use AppleScript to press Cmd+V in the frontmost app
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("osascript")
+        // .output() blocks until osascript finishes, ensuring the keystroke lands
+        std::process::Command::new("osascript")
             .arg("-e")
             .arg(r#"tell application "System Events" to keystroke "v" using command down"#)
-            .spawn();
+            .output()
+            .map_err(|e| format!("osascript failed: {}", e))?;
     }
 
     Ok(())

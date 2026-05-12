@@ -115,4 +115,52 @@ describe("ClipboardList", () => {
     const row = container.querySelector(".divide-y > div");
     expect(row?.className).toContain("bg-accent/10");
   });
+
+  it("calls onCtrlClick when Cmd+Click is used", () => {
+    const onCtrlClick = vi.fn();
+    const entries = [makeEntry({ content: "Ctrl item" })];
+    render(
+      <ClipboardList {...defaultProps} entries={entries} onCtrlClick={onCtrlClick} />
+    );
+    fireEvent.click(screen.getByText("Ctrl item"), { metaKey: true });
+    expect(onCtrlClick).toHaveBeenCalledWith(0);
+  });
+
+  it("calls onShiftClick when Shift+Click is used", () => {
+    const onShiftClick = vi.fn();
+    const entries = [makeEntry({ content: "Shift item" })];
+    render(
+      <ClipboardList {...defaultProps} entries={entries} onShiftClick={onShiftClick} />
+    );
+    fireEvent.click(screen.getByText("Shift item"), { shiftKey: true });
+    expect(onShiftClick).toHaveBeenCalledWith(0);
+  });
+
+  it("applies focused style to focusIndex entry", () => {
+    const entries = [makeEntry({ content: "A" }), makeEntry({ content: "B" })];
+    const { container } = render(
+      <ClipboardList {...defaultProps} entries={entries} focusIndex={1} />
+    );
+    const rows = container.querySelectorAll(".divide-y > div");
+    expect(rows[1]?.className).toContain("bg-surface-hover");
+  });
+
+  it("shows type badge for entries beyond first 9", () => {
+    const entries = Array.from({ length: 10 }, (_, i) =>
+      makeEntry({ content: `Item ${i + 1}` })
+    );
+    render(<ClipboardList {...defaultProps} entries={entries} />);
+    expect(screen.getByText("TXT")).toBeInTheDocument();
+  });
+
+  it("shows IMG badge for image entries", () => {
+    const entries = Array.from({ length: 10 }, (_, i) =>
+      makeEntry({
+        content: `Item ${i + 1}`,
+        content_type: i === 9 ? "image" : "text",
+      })
+    );
+    render(<ClipboardList {...defaultProps} entries={entries} showImages={false} />);
+    expect(screen.getByText("IMG")).toBeInTheDocument();
+  });
 });

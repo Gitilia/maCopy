@@ -235,6 +235,9 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-surface overflow-hidden">
+      {/* Titlebar drag region — sits behind the native traffic lights */}
+      <div className="titlebar-spacer shrink-0" data-tauri-drag-region />
+
       {showSettings && settings ? (
         <SettingsPanel
           settings={settings}
@@ -246,7 +249,7 @@ export default function App() {
         />
       ) : (
         <>
-          <div className="shrink-0 p-2 pb-0" data-tauri-drag-region>
+          <div className="shrink-0 px-2 pb-0" data-tauri-drag-region>
             <SearchBar
               value={query}
               onChange={(v) => {

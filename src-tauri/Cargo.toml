@@ -28,5 +28,8 @@ png = "0.17"
 dirs = "5"
 tokio = { version = "1", features = ["time", "macros"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]

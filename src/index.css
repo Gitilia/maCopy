@@ -28,6 +28,13 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Hide the native traffic-light buttons on the overlay titlebar */
+.titlebar-spacer {
+  height: env(titlebar-area-height, 28px);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
 ::-webkit-scrollbar {
   width: 5px;
 }

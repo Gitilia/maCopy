@@ -1,6 +1,5 @@
 import "@testing-library/jest-dom/vitest";
 
-// Mock Tauri APIs — tests run outside the Tauri runtime
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
 }));
@@ -13,6 +12,8 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: vi.fn(() => ({
     hide: vi.fn(() => Promise.resolve()),
     show: vi.fn(() => Promise.resolve()),
+    innerSize: vi.fn(() => Promise.resolve({ width: 840, height: 1120 })),
+    scaleFactor: vi.fn(() => Promise.resolve(2)),
   })),
 }));
 

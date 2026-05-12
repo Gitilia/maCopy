@@ -7,23 +7,40 @@ use db::Database;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem, CheckMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+/// Get the global mouse position using CoreGraphics.
+/// Returns logical (x, y) in screen coordinates with origin at top-left.
+#[cfg(target_os = "macos")]
+fn get_mouse_position() -> Option<(f64, f64)> {
+    use core_graphics::event::CGEvent;
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
+    let event = CGEvent::new(source).ok()?;
+    let loc = event.location();
+    Some((loc.x, loc.y))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn get_mouse_position() -> Option<(f64, f64)> {
+    None
+}
+
 fn show_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        // Position window before showing based on settings
         if let Some(db) = app.try_state::<DbState>() {
             if let Ok(settings) = db.0.get_settings() {
-                position_window(&window, &settings.window_position);
                 let _ = window.set_size(tauri::LogicalSize::new(
                     settings.window_width as f64,
                     settings.window_height as f64,
                 ));
+                position_window(&window, &settings.window_position);
             }
         }
         let _ = window.show();
@@ -42,54 +59,63 @@ fn toggle_window(app: &tauri::AppHandle) {
 }
 
 fn position_window(window: &tauri::WebviewWindow, position: &str) {
+    let get_monitor_info =
+        |w: &tauri::WebviewWindow| -> Option<(f64, f64, f64)> {
+            let monitor = w.current_monitor().ok()??;
+            let size = monitor.size();
+            let scale = monitor.scale_factor();
+            Some((size.width as f64 / scale, size.height as f64 / scale, scale))
+        };
+
+    let win_w = 420.0_f64;
+    let win_h = 560.0_f64;
+    let (ww, wh) = window
+        .outer_size()
+        .ok()
+        .map(|s| {
+            let scale = window
+                .scale_factor()
+                .unwrap_or(1.0);
+            (s.width as f64 / scale, s.height as f64 / scale)
+        })
+        .unwrap_or((win_w, win_h));
+
     match position {
         "center" => {
             let _ = window.center();
         }
         "top-right" => {
-            if let Ok(monitor) = window.current_monitor() {
-                if let Some(monitor) = monitor {
-                    let size = monitor.size();
-                    let scale = monitor.scale_factor();
-                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 560));
-                    let x = (size.width as f64 / scale) - (win_size.width as f64 / scale) - 10.0;
-                    let _ = window.set_position(tauri::LogicalPosition::new(x, 30.0));
-                }
+            if let Some((sw, _, _)) = get_monitor_info(window) {
+                let _ = window.set_position(tauri::LogicalPosition::new(sw - ww - 12.0, 30.0));
             }
         }
         "top-left" => {
-            let _ = window.set_position(tauri::LogicalPosition::new(10.0, 30.0));
+            let _ = window.set_position(tauri::LogicalPosition::new(12.0, 30.0));
         }
         "bottom-right" => {
-            if let Ok(monitor) = window.current_monitor() {
-                if let Some(monitor) = monitor {
-                    let size = monitor.size();
-                    let scale = monitor.scale_factor();
-                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 560));
-                    let x = (size.width as f64 / scale) - (win_size.width as f64 / scale) - 10.0;
-                    let y = (size.height as f64 / scale) - (win_size.height as f64 / scale) - 10.0;
-                    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
-                }
+            if let Some((sw, sh, _)) = get_monitor_info(window) {
+                let _ = window.set_position(tauri::LogicalPosition::new(
+                    sw - ww - 12.0,
+                    sh - wh - 12.0,
+                ));
             }
         }
         "bottom-left" => {
-            if let Ok(monitor) = window.current_monitor() {
-                if let Some(monitor) = monitor {
-                    let size = monitor.size();
-                    let scale = monitor.scale_factor();
-                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 560));
-                    let y = (size.height as f64 / scale) - (win_size.height as f64 / scale) - 10.0;
-                    let _ = window.set_position(tauri::LogicalPosition::new(10.0, y));
-                }
+            if let Some((_, sh, _)) = get_monitor_info(window) {
+                let _ = window.set_position(tauri::LogicalPosition::new(12.0, sh - wh - 12.0));
             }
         }
-        // "cursor" or default — position near the mouse cursor
+        // "cursor" — position near the mouse pointer
         _ => {
-            if let Ok(cursor) = window.cursor_position() {
-                let _ = window.set_position(tauri::LogicalPosition::new(
-                    cursor.x - 210.0,
-                    cursor.y + 10.0,
-                ));
+            if let Some((mx, my)) = get_mouse_position() {
+                if let Some((sw, sh, _)) = get_monitor_info(window) {
+                    // Keep window on-screen
+                    let x = (mx - ww / 2.0).clamp(8.0, sw - ww - 8.0);
+                    let y = (my + 12.0).clamp(8.0, sh - wh - 8.0);
+                    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+                } else {
+                    let _ = window.set_position(tauri::LogicalPosition::new(mx - ww / 2.0, my + 12.0));
+                }
             } else {
                 let _ = window.center();
             }
@@ -149,14 +175,13 @@ pub fn run() {
             app.global_shortcut().register(shortcut)?;
 
             let show_i = MenuItem::with_id(app, "show", "Show maCopy", true, None::<&str>)?;
-            let pause_i = CheckMenuItem::with_id(app, "pause", "Pause Monitoring", true, false, None::<&str>)?;
+            let pause_i =
+                CheckMenuItem::with_id(app, "pause", "Pause Monitoring", true, false, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let settings_i = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-
             let menu = Menu::with_items(app, &[&show_i, &pause_i, &sep, &settings_i, &quit_i])?;
 
-            // Use with_id to prevent duplicate tray icons across hot-reloads
             let _tray = TrayIconBuilder::with_id("macopy-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
@@ -167,8 +192,10 @@ pub fn run() {
                     move |app, event| match event.id.as_ref() {
                         "show" => toggle_window(app),
                         "pause" => {
-                            let current = paused_clone.load(std::sync::atomic::Ordering::Relaxed);
-                            paused_clone.store(!current, std::sync::atomic::Ordering::Relaxed);
+                            let current =
+                                paused_clone.load(std::sync::atomic::Ordering::Relaxed);
+                            paused_clone
+                                .store(!current, std::sync::atomic::Ordering::Relaxed);
                         }
                         "settings" => {
                             if let Some(window) = app.get_webview_window("main") {
@@ -177,9 +204,7 @@ pub fn run() {
                                 let _ = window.emit("open-settings", ());
                             }
                         }
-                        "quit" => {
-                            app.exit(0);
-                        }
+                        "quit" => app.exit(0),
                         _ => {}
                     }
                 })
