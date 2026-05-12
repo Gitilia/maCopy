@@ -19,7 +19,10 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
   return {
     launch_at_login: false,
     show_images: true,
-    max_history: 500,
+    max_history: 10000,
+    window_position: "cursor",
+    window_width: 420,
+    window_height: 560,
     ...overrides,
   };
 }

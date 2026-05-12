@@ -26,6 +26,7 @@ base64 = "0.22"
 log = "0.4"
 png = "0.17"
 dirs = "5"
+tokio = { version = "1", features = ["time", "macros"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -1,16 +1,16 @@
 @import "tailwindcss";
 
 @theme {
-  --color-surface: light-dark(#ffffff, #1e1e2e);
-  --color-surface-hover: light-dark(#f5f5f5, #2a2a3c);
-  --color-surface-active: light-dark(#e8e8e8, #363649);
-  --color-border: light-dark(#e0e0e0, #3a3a4c);
-  --color-text-primary: light-dark(#1a1a2e, #e0e0f0);
-  --color-text-secondary: light-dark(#6b7280, #9ca3af);
+  --color-surface: light-dark(#ffffff, #1c1c2e);
+  --color-surface-hover: light-dark(#f7f7f8, #252538);
+  --color-surface-active: light-dark(#ededf0, #2e2e44);
+  --color-border: light-dark(#e4e4e8, #33334a);
+  --color-text-primary: light-dark(#18182b, #e2e2f0);
+  --color-text-secondary: light-dark(#71717a, #a1a1aa);
   --color-accent: light-dark(#6366f1, #818cf8);
   --color-accent-hover: light-dark(#4f46e5, #6366f1);
-  --color-pin: light-dark(#f59e0b, #fbbf24);
-  --color-danger: light-dark(#ef4444, #f87171);
+  --color-pin: light-dark(#d97706, #fbbf24);
+  --color-danger: light-dark(#dc2626, #f87171);
 }
 
 html {
@@ -20,16 +20,16 @@ html {
 body {
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  background: var(--color-surface);
   overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Custom scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -37,4 +37,17 @@ body {
 ::-webkit-scrollbar-thumb {
   background: var(--color-border);
   border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-secondary);
+}
+
+/* Resize handle in bottom-right corner */
+.resize-handle {
+  position: fixed;
+  bottom: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
 }

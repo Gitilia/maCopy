@@ -14,13 +14,85 @@ use tauri::{
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+fn show_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        // Position window before showing based on settings
+        if let Some(db) = app.try_state::<DbState>() {
+            if let Ok(settings) = db.0.get_settings() {
+                position_window(&window, &settings.window_position);
+                let _ = window.set_size(tauri::LogicalSize::new(
+                    settings.window_width as f64,
+                    settings.window_height as f64,
+                ));
+            }
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 fn toggle_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_visible().unwrap_or(false) {
             let _ = window.hide();
         } else {
-            let _ = window.show();
-            let _ = window.set_focus();
+            show_window(app);
+        }
+    }
+}
+
+fn position_window(window: &tauri::WebviewWindow, position: &str) {
+    match position {
+        "center" => {
+            let _ = window.center();
+        }
+        "top-right" => {
+            if let Ok(monitor) = window.current_monitor() {
+                if let Some(monitor) = monitor {
+                    let size = monitor.size();
+                    let scale = monitor.scale_factor();
+                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 560));
+                    let x = (size.width as f64 / scale) - (win_size.width as f64 / scale) - 10.0;
+                    let _ = window.set_position(tauri::LogicalPosition::new(x, 30.0));
+                }
+            }
+        }
+        "top-left" => {
+            let _ = window.set_position(tauri::LogicalPosition::new(10.0, 30.0));
+        }
+        "bottom-right" => {
+            if let Ok(monitor) = window.current_monitor() {
+                if let Some(monitor) = monitor {
+                    let size = monitor.size();
+                    let scale = monitor.scale_factor();
+                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 560));
+                    let x = (size.width as f64 / scale) - (win_size.width as f64 / scale) - 10.0;
+                    let y = (size.height as f64 / scale) - (win_size.height as f64 / scale) - 10.0;
+                    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+                }
+            }
+        }
+        "bottom-left" => {
+            if let Ok(monitor) = window.current_monitor() {
+                if let Some(monitor) = monitor {
+                    let size = monitor.size();
+                    let scale = monitor.scale_factor();
+                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 560));
+                    let y = (size.height as f64 / scale) - (win_size.height as f64 / scale) - 10.0;
+                    let _ = window.set_position(tauri::LogicalPosition::new(10.0, y));
+                }
+            }
+        }
+        // "cursor" or default — position near the mouse cursor
+        _ => {
+            if let Ok(cursor) = window.cursor_position() {
+                let _ = window.set_position(tauri::LogicalPosition::new(
+                    cursor.x - 210.0,
+                    cursor.y + 10.0,
+                ));
+            } else {
+                let _ = window.center();
+            }
         }
     }
 }
@@ -66,16 +138,16 @@ pub fn run() {
             commands::set_setting,
             commands::get_paused,
             commands::set_paused,
+            commands::save_window_size,
+            commands::paste_and_refocus,
         ])
         .setup(move |app| {
-            // Register the global hotkey
             let shortcut = Shortcut::new(
                 Some(Modifiers::SUPER | Modifiers::SHIFT),
                 Code::KeyV,
             );
             app.global_shortcut().register(shortcut)?;
 
-            // Build the tray menu
             let show_i = MenuItem::with_id(app, "show", "Show maCopy", true, None::<&str>)?;
             let pause_i = CheckMenuItem::with_id(app, "pause", "Pause Monitoring", true, false, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -84,7 +156,8 @@ pub fn run() {
 
             let menu = Menu::with_items(app, &[&show_i, &pause_i, &sep, &settings_i, &quit_i])?;
 
-            let _tray = TrayIconBuilder::new()
+            // Use with_id to prevent duplicate tray icons across hot-reloads
+            let _tray = TrayIconBuilder::with_id("macopy-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -98,7 +171,6 @@ pub fn run() {
                             paused_clone.store(!current, std::sync::atomic::Ordering::Relaxed);
                         }
                         "settings" => {
-                            // Emit an event the frontend listens for to open settings panel
                             if let Some(window) = app.get_webview_window("main") {
                                 let _ = window.show();
                                 let _ = window.set_focus();
@@ -118,11 +190,9 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Hide from dock on macOS — app is menu-bar only
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            // Close window on blur for popup-like behavior
             if let Some(window) = app.get_webview_window("main") {
                 let w = window.clone();
                 window.on_window_event(move |event| {
@@ -132,7 +202,6 @@ pub fn run() {
                 });
             }
 
-            // Start clipboard polling on a background thread
             clipboard::start_polling(db_for_polling, paused_for_polling);
 
             Ok(())

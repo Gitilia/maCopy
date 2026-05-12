@@ -7,16 +7,20 @@ describe("ClipboardList", () => {
   beforeEach(() => resetIdCounter());
 
   const defaultProps = {
-    selectedIndex: 0,
+    selectedIds: new Set<number>(),
+    focusIndex: 0,
     showImages: true,
     onSelect: vi.fn(),
+    onCtrlClick: vi.fn(),
+    onShiftClick: vi.fn(),
+    onPlainClick: vi.fn(),
     onContextMenu: vi.fn(),
-    setSelectedIndex: vi.fn(),
+    setFocusIndex: vi.fn(),
   };
 
   it("shows empty state when no entries", () => {
     render(<ClipboardList {...defaultProps} entries={[]} />);
-    expect(screen.getByText("No clipboard history yet")).toBeInTheDocument();
+    expect(screen.getByText("No clipboard history")).toBeInTheDocument();
   });
 
   it("renders text entries", () => {
@@ -35,10 +39,10 @@ describe("ClipboardList", () => {
   it("shows pin indicator for pinned entries", () => {
     const entries = [makeEntry({ pinned: true, content: "Pinned item" })];
     render(<ClipboardList {...defaultProps} entries={entries} />);
-    expect(screen.getByText("Pinned item")).toBeInTheDocument();
+    expect(screen.getByText("PIN")).toBeInTheDocument();
   });
 
-  it("calls onSelect when entry is clicked", () => {
+  it("calls onSelect when entry is clicked without modifiers", () => {
     const onSelect = vi.fn();
     const entries = [makeEntry({ content: "Click me" })];
     render(<ClipboardList {...defaultProps} entries={entries} onSelect={onSelect} />);
@@ -51,33 +55,25 @@ describe("ClipboardList", () => {
     const onContextMenu = vi.fn();
     const entries = [makeEntry({ content: "Right click me" })];
     render(
-      <ClipboardList
-        {...defaultProps}
-        entries={entries}
-        onContextMenu={onContextMenu}
-      />
+      <ClipboardList {...defaultProps} entries={entries} onContextMenu={onContextMenu} />
     );
 
     fireEvent.contextMenu(screen.getByText("Right click me"));
     expect(onContextMenu).toHaveBeenCalled();
   });
 
-  it("updates selectedIndex on mouse enter", () => {
-    const setSelectedIndex = vi.fn();
+  it("updates focusIndex on mouse enter", () => {
+    const setFocusIndex = vi.fn();
     const entries = [
       makeEntry({ content: "First" }),
       makeEntry({ content: "Second" }),
     ];
     render(
-      <ClipboardList
-        {...defaultProps}
-        entries={entries}
-        setSelectedIndex={setSelectedIndex}
-      />
+      <ClipboardList {...defaultProps} entries={entries} setFocusIndex={setFocusIndex} />
     );
 
     fireEvent.mouseEnter(screen.getByText("Second"));
-    expect(setSelectedIndex).toHaveBeenCalledWith(1);
+    expect(setFocusIndex).toHaveBeenCalledWith(1);
   });
 
   it("shows cmd+N badges for first 9 entries", () => {
@@ -93,10 +89,7 @@ describe("ClipboardList", () => {
 
   it("renders image entries when showImages is true", () => {
     const entries = [
-      makeEntry({
-        content: "data:image/png;base64,abc",
-        content_type: "image",
-      }),
+      makeEntry({ content: "data:image/png;base64,abc", content_type: "image" }),
     ];
     render(<ClipboardList {...defaultProps} entries={entries} showImages={true} />);
     const img = screen.getByAltText("Clipboard image");
@@ -106,21 +99,20 @@ describe("ClipboardList", () => {
 
   it("renders image entries as text when showImages is false", () => {
     const entries = [
-      makeEntry({
-        content: "data:image/png;base64,abc",
-        content_type: "image",
-      }),
+      makeEntry({ content: "data:image/png;base64,abc", content_type: "image" }),
     ];
     render(<ClipboardList {...defaultProps} entries={entries} showImages={false} />);
     expect(screen.queryByAltText("Clipboard image")).not.toBeInTheDocument();
     expect(screen.getByText("data:image/png;base64,abc")).toBeInTheDocument();
   });
 
-  it("shows relative time for entries", () => {
-    const entries = [
-      makeEntry({ created_at: new Date().toISOString(), content: "Recent" }),
-    ];
-    render(<ClipboardList {...defaultProps} entries={entries} />);
-    expect(screen.getByText("just now")).toBeInTheDocument();
+  it("highlights selected entries", () => {
+    const entries = [makeEntry({ content: "Selected" })];
+    const selectedIds = new Set([entries[0].id]);
+    const { container } = render(
+      <ClipboardList {...defaultProps} entries={entries} selectedIds={selectedIds} />
+    );
+    const row = container.querySelector(".divide-y > div");
+    expect(row?.className).toContain("bg-accent/10");
   });
 });

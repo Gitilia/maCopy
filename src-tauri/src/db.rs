@@ -18,6 +18,9 @@ pub struct Settings {
     pub launch_at_login: bool,
     pub show_images: bool,
     pub max_history: i64,
+    pub window_position: String,
+    pub window_width: i64,
+    pub window_height: i64,
 }
 
 impl Default for Settings {
@@ -25,7 +28,10 @@ impl Default for Settings {
         Self {
             launch_at_login: false,
             show_images: true,
-            max_history: 500,
+            max_history: 10000,
+            window_position: "cursor".to_string(),
+            window_width: 420,
+            window_height: 560,
         }
     }
 }
@@ -121,6 +127,18 @@ impl Database {
         conn.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
             params!["max_history", defaults.max_history.to_string()],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params!["window_position", &defaults.window_position],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params!["window_width", defaults.window_width.to_string()],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params!["window_height", defaults.window_height.to_string()],
         )?;
 
         Ok(())
@@ -255,7 +273,10 @@ impl Database {
         Ok(Settings {
             launch_at_login: get("launch_at_login", "false") == "true",
             show_images: get("show_images", "true") == "true",
-            max_history: get("max_history", "500").parse().unwrap_or(500),
+            max_history: get("max_history", "10000").parse().unwrap_or(10000),
+            window_position: get("window_position", "cursor"),
+            window_width: get("window_width", "420").parse().unwrap_or(420),
+            window_height: get("window_height", "560").parse().unwrap_or(560),
         })
     }
 
@@ -285,14 +306,17 @@ mod tests {
         let s = db.get_settings().unwrap();
         assert!(!s.launch_at_login);
         assert!(s.show_images);
-        assert_eq!(s.max_history, 500);
+        assert_eq!(s.max_history, 10000);
+        assert_eq!(s.window_position, "cursor");
+        assert_eq!(s.window_width, 420);
+        assert_eq!(s.window_height, 560);
     }
 
     #[test]
     fn double_init_is_idempotent() {
         let db = test_db();
         db.init_tables().unwrap();
-        assert_eq!(db.get_settings().unwrap().max_history, 500);
+        assert_eq!(db.get_settings().unwrap().max_history, 10000);
     }
 
     // ── Insert & Get ────────────────────────────────────────────────

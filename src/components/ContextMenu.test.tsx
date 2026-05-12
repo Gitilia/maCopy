@@ -8,14 +8,15 @@ describe("ContextMenu", () => {
     x: 100,
     y: 100,
     entry: makeEntry(),
+    selectedCount: 1,
     onCopy: vi.fn(),
     onPin: vi.fn(),
     onDelete: vi.fn(),
   };
 
-  it("renders Copy, Pin, and Delete actions", () => {
+  it("renders Paste, Pin, and Delete actions", () => {
     render(<ContextMenu {...defaultProps} />);
-    expect(screen.getByText("Copy")).toBeInTheDocument();
+    expect(screen.getByText("Paste")).toBeInTheDocument();
     expect(screen.getByText("Pin")).toBeInTheDocument();
     expect(screen.getByText("Delete")).toBeInTheDocument();
   });
@@ -26,10 +27,16 @@ describe("ContextMenu", () => {
     expect(screen.getByText("Unpin")).toBeInTheDocument();
   });
 
-  it("calls onCopy when Copy is clicked", () => {
+  it("shows multi-select labels when count > 1", () => {
+    render(<ContextMenu {...defaultProps} selectedCount={3} />);
+    expect(screen.getByText("Paste 3 items")).toBeInTheDocument();
+    expect(screen.getByText("Delete 3 items")).toBeInTheDocument();
+  });
+
+  it("calls onCopy when Paste is clicked", () => {
     const onCopy = vi.fn();
     render(<ContextMenu {...defaultProps} onCopy={onCopy} />);
-    fireEvent.click(screen.getByText("Copy"));
+    fireEvent.click(screen.getByText("Paste"));
     expect(onCopy).toHaveBeenCalledOnce();
   });
 

@@ -8,7 +8,6 @@ interface Props {
 export default function SearchBar({ value, onChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-focus search when window appears
   useEffect(() => {
     const handleFocus = () => {
       setTimeout(() => inputRef.current?.focus(), 50);
@@ -21,7 +20,7 @@ export default function SearchBar({ value, onChange }: Props) {
   return (
     <div className="relative">
       <svg
-        className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary pointer-events-none"
+        className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-secondary pointer-events-none"
         fill="none"
         stroke="currentColor"
         viewBox="0 0 24 24"
@@ -38,10 +37,10 @@ export default function SearchBar({ value, onChange }: Props) {
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Search clipboard history…"
-        className="w-full pl-9 pr-3 py-2 bg-surface-hover border border-border rounded-lg
-                   text-sm text-text-primary placeholder:text-text-secondary
-                   focus:outline-none focus:border-accent transition-colors"
+        placeholder="Search…"
+        className="w-full pl-8 pr-3 py-1.5 bg-surface-hover border border-border rounded-md
+                   text-[13px] text-text-primary placeholder:text-text-secondary
+                   focus:outline-none focus:border-accent/50 transition-colors"
       />
     </div>
   );

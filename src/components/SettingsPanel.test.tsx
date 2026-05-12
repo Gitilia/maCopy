@@ -30,27 +30,34 @@ describe("SettingsPanel", () => {
 
   it("shows show images toggle", () => {
     render(<SettingsPanel {...defaultProps} />);
-    expect(screen.getByText("Show images in history")).toBeInTheDocument();
+    expect(screen.getByText("Show image previews")).toBeInTheDocument();
   });
 
   it("shows max history buttons", () => {
     render(<SettingsPanel {...defaultProps} />);
-    expect(screen.getByText("100")).toBeInTheDocument();
-    expect(screen.getByText("500")).toBeInTheDocument();
-    expect(screen.getByText("1000")).toBeInTheDocument();
+    expect(screen.getByText("1K")).toBeInTheDocument();
+    expect(screen.getByText("5K")).toBeInTheDocument();
+    expect(screen.getByText("10K")).toBeInTheDocument();
+    expect(screen.getByText("50K")).toBeInTheDocument();
+  });
+
+  it("shows window position buttons", () => {
+    render(<SettingsPanel {...defaultProps} />);
+    expect(screen.getByText("Near cursor")).toBeInTheDocument();
+    expect(screen.getByText("Center")).toBeInTheDocument();
+    expect(screen.getByText("Top right")).toBeInTheDocument();
   });
 
   it("highlights current max history value", () => {
-    const settings = makeSettings({ max_history: 1000 });
+    const settings = makeSettings({ max_history: 50000 });
     render(<SettingsPanel {...defaultProps} settings={settings} />);
-    const btn = screen.getByText("1000");
+    const btn = screen.getByText("50K");
     expect(btn.className).toContain("bg-accent");
   });
 
   it("calls onClose when close button clicked", () => {
     const onClose = vi.fn();
     render(<SettingsPanel {...defaultProps} onClose={onClose} />);
-    // The close button is the SVG button in the header
     const closeBtn = screen.getByText("Settings").parentElement!.querySelector("button")!;
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalledOnce();
@@ -61,7 +68,6 @@ describe("SettingsPanel", () => {
 
     render(<SettingsPanel {...defaultProps} />);
     const switches = screen.getAllByRole("switch");
-    // Second switch is "Show images"
     fireEvent.click(switches[1]);
 
     await waitFor(() => {
@@ -73,15 +79,15 @@ describe("SettingsPanel", () => {
   });
 
   it("invokes set_setting when changing max_history", async () => {
-    mockInvoke.mockResolvedValue(makeSettings({ max_history: 100 }));
+    mockInvoke.mockResolvedValue(makeSettings({ max_history: 1000 }));
 
     render(<SettingsPanel {...defaultProps} />);
-    fireEvent.click(screen.getByText("100"));
+    fireEvent.click(screen.getByText("1K"));
 
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
         key: "max_history",
-        value: "100",
+        value: "1000",
       });
     });
   });

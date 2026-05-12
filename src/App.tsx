@@ -14,7 +14,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [anchorIndex, setAnchorIndex] = useState(0);
+  const [focusIndex, setFocusIndex] = useState(0);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -22,12 +24,14 @@ export default function App() {
   } | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setInterval>>();
+  const resizeTimer = useRef<ReturnType<typeof setTimeout>>();
 
   const loadEntries = useCallback(async () => {
     try {
+      const limit = settings?.max_history ?? 10000;
       const data: ClipboardEntry[] = query.trim()
-        ? await invoke("search_entries", { query, limit: settings?.max_history ?? 500 })
-        : await invoke("get_entries", { limit: settings?.max_history ?? 500 });
+        ? await invoke("search_entries", { query, limit })
+        : await invoke("get_entries", { limit });
       setEntries(data);
     } catch (e) {
       console.error("Failed to load entries:", e);
@@ -47,14 +51,12 @@ export default function App() {
     loadSettings();
   }, [loadSettings]);
 
-  // Poll for new entries while window is visible
   useEffect(() => {
     loadEntries();
     pollRef.current = setInterval(loadEntries, 1000);
     return () => clearInterval(pollRef.current);
   }, [loadEntries]);
 
-  // Listen for the tray "Settings…" menu click
   useEffect(() => {
     const unlisten = listen("open-settings", () => setShowSettings(true));
     return () => {
@@ -62,23 +64,51 @@ export default function App() {
     };
   }, []);
 
-  const copyAndClose = useCallback(async (entry: ClipboardEntry) => {
-    try {
-      if (entry.content_type === "image") {
-        // For images stored as data URIs, copy the raw base64 URI text
-        await writeText(entry.content);
-      } else {
-        await writeText(entry.content);
-      }
-      await getCurrentWindow().hide();
-    } catch (e) {
-      console.error("Copy failed:", e);
-    }
+  // Persist window size on resize (debounced)
+  useEffect(() => {
+    const handleResize = () => {
+      clearTimeout(resizeTimer.current);
+      resizeTimer.current = setTimeout(async () => {
+        const win = getCurrentWindow();
+        const size = await win.innerSize();
+        const scaleFactor = await win.scaleFactor();
+        const w = Math.round(size.width / scaleFactor);
+        const h = Math.round(size.height / scaleFactor);
+        invoke("save_window_size", { width: w, height: h });
+      }, 500);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
 
+  // Copy selected entries and paste into previous app
+  const pasteEntries = useCallback(
+    async (entriesToPaste: ClipboardEntry[]) => {
+      if (entriesToPaste.length === 0) return;
+      try {
+        const combined = entriesToPaste
+          .map((e) => e.content)
+          .join("\n");
+        await writeText(combined);
+        await invoke("paste_and_refocus");
+      } catch (e) {
+        console.error("Paste failed:", e);
+      }
+    },
+    []
+  );
+
+  const pasteSingle = useCallback(
+    (entry: ClipboardEntry) => pasteEntries([entry]),
+    [pasteEntries]
+  );
+
   const handleDelete = useCallback(
-    async (id: number) => {
-      await invoke("delete_entry", { id });
+    async (ids: number[]) => {
+      for (const id of ids) {
+        await invoke("delete_entry", { id });
+      }
+      setSelectedIds(new Set());
       loadEntries();
     },
     [loadEntries]
@@ -92,37 +122,96 @@ export default function App() {
     [loadEntries]
   );
 
+  // Selection helpers
+  const selectOnly = useCallback((index: number, entries: ClipboardEntry[]) => {
+    const e = entries[index];
+    if (e) {
+      setSelectedIds(new Set([e.id]));
+      setAnchorIndex(index);
+      setFocusIndex(index);
+    }
+  }, []);
+
+  const selectRange = useCallback(
+    (from: number, to: number, entries: ClipboardEntry[]) => {
+      const lo = Math.min(from, to);
+      const hi = Math.max(from, to);
+      const ids = new Set<number>();
+      for (let i = lo; i <= hi; i++) {
+        if (entries[i]) ids.add(entries[i].id);
+      }
+      setSelectedIds(ids);
+      setFocusIndex(to);
+    },
+    []
+  );
+
+  const toggleSelect = useCallback(
+    (index: number, entries: ClipboardEntry[]) => {
+      const e = entries[index];
+      if (!e) return;
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(e.id)) next.delete(e.id);
+        else next.add(e.id);
+        return next;
+      });
+      setAnchorIndex(index);
+      setFocusIndex(index);
+    },
+    []
+  );
+
   // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Cmd+1 through Cmd+9 for quick paste
-      if (e.metaKey && e.key >= "1" && e.key <= "9") {
+      // Cmd+1-9 quick paste
+      if (e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9") {
         e.preventDefault();
         const idx = parseInt(e.key) - 1;
-        if (idx < entries.length) {
-          copyAndClose(entries[idx]);
-        }
+        if (idx < entries.length) pasteSingle(entries[idx]);
+        return;
+      }
+
+      // Cmd+A select all
+      if (e.metaKey && e.key === "a" && document.activeElement?.tagName !== "INPUT") {
+        e.preventDefault();
+        setSelectedIds(new Set(entries.map((e) => e.id)));
         return;
       }
 
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((i) => Math.min(i + 1, entries.length - 1));
+        const next = Math.min(focusIndex + 1, entries.length - 1);
+        if (e.shiftKey) {
+          selectRange(anchorIndex, next, entries);
+        } else {
+          selectOnly(next, entries);
+        }
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex((i) => Math.max(i - 1, 0));
+        const next = Math.max(focusIndex - 1, 0);
+        if (e.shiftKey) {
+          selectRange(anchorIndex, next, entries);
+        } else {
+          selectOnly(next, entries);
+        }
       } else if (e.key === "Enter") {
         e.preventDefault();
-        if (entries[selectedIndex]) copyAndClose(entries[selectedIndex]);
+        const selected = entries.filter((e) => selectedIds.has(e.id));
+        if (selected.length > 0) pasteEntries(selected);
+        else if (entries[focusIndex]) pasteSingle(entries[focusIndex]);
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        // Only handle Delete/Backspace when search is not focused
         if (document.activeElement?.tagName !== "INPUT") {
           e.preventDefault();
-          if (entries[selectedIndex]) handleDelete(entries[selectedIndex].id);
+          const ids = Array.from(selectedIds);
+          if (ids.length > 0) handleDelete(ids);
         }
       } else if (e.key === "Escape") {
         if (showSettings) {
           setShowSettings(false);
+        } else if (selectedIds.size > 1) {
+          selectOnly(focusIndex, entries);
         } else {
           getCurrentWindow().hide();
         }
@@ -131,17 +220,21 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [entries, selectedIndex, copyAndClose, handleDelete, showSettings]);
+  }, [
+    entries, focusIndex, anchorIndex, selectedIds, showSettings,
+    pasteSingle, pasteEntries, handleDelete, selectOnly, selectRange,
+  ]);
 
-  // Close context menu on any click
   useEffect(() => {
     const close = () => setContextMenu(null);
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, []);
 
+  const selectedCount = selectedIds.size;
+
   return (
-    <div className="flex flex-col h-screen w-screen bg-surface rounded-xl border border-border overflow-hidden shadow-2xl">
+    <div className="flex flex-col h-screen w-screen bg-surface overflow-hidden">
       {showSettings && settings ? (
         <SettingsPanel
           settings={settings}
@@ -153,35 +246,44 @@ export default function App() {
         />
       ) : (
         <>
-          {/* Drag handle + search */}
-          <div className="shrink-0 pt-2 px-3" data-tauri-drag-region>
+          <div className="shrink-0 p-2 pb-0" data-tauri-drag-region>
             <SearchBar
               value={query}
               onChange={(v) => {
                 setQuery(v);
-                setSelectedIndex(0);
+                setFocusIndex(0);
+                setAnchorIndex(0);
+                setSelectedIds(new Set());
               }}
             />
           </div>
 
-          {/* Entry list */}
           <div className="flex-1 overflow-y-auto min-h-0">
             <ClipboardList
               entries={entries}
-              selectedIndex={selectedIndex}
+              selectedIds={selectedIds}
+              focusIndex={focusIndex}
               showImages={settings?.show_images ?? true}
-              onSelect={copyAndClose}
+              onSelect={(entry) => pasteSingle(entry)}
+              onCtrlClick={(index) => toggleSelect(index, entries)}
+              onShiftClick={(index) => selectRange(anchorIndex, index, entries)}
+              onPlainClick={(index) => selectOnly(index, entries)}
               onContextMenu={(e, entry) => {
                 e.preventDefault();
+                if (!selectedIds.has(entry.id)) {
+                  const idx = entries.findIndex((x) => x.id === entry.id);
+                  selectOnly(idx, entries);
+                }
                 setContextMenu({ x: e.clientX, y: e.clientY, entry });
               }}
-              setSelectedIndex={setSelectedIndex}
+              setFocusIndex={setFocusIndex}
             />
           </div>
 
-          {/* Hint bar */}
-          <div className="shrink-0 px-3 py-1.5 border-t border-border text-[11px] text-text-secondary flex justify-between">
-            <span>⌘1-9 quick paste</span>
+          <div className="shrink-0 px-3 py-1.5 border-t border-border text-[11px] text-text-secondary flex justify-between items-center">
+            <span>
+              {selectedCount > 1 ? `${selectedCount} selected` : "⌘1-9 quick paste"}
+            </span>
             <span>{entries.length} items</span>
           </div>
         </>
@@ -192,9 +294,16 @@ export default function App() {
           x={contextMenu.x}
           y={contextMenu.y}
           entry={contextMenu.entry}
-          onCopy={() => copyAndClose(contextMenu.entry)}
+          selectedCount={selectedCount}
+          onCopy={() => {
+            const selected = entries.filter((e) => selectedIds.has(e.id));
+            pasteEntries(selected.length > 0 ? selected : [contextMenu.entry]);
+          }}
           onPin={() => handleTogglePin(contextMenu.entry.id)}
-          onDelete={() => handleDelete(contextMenu.entry.id)}
+          onDelete={() => {
+            const ids = selectedIds.size > 0 ? Array.from(selectedIds) : [contextMenu.entry.id];
+            handleDelete(ids);
+          }}
         />
       )}
     </div>

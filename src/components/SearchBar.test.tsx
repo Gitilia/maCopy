@@ -6,9 +6,7 @@ import SearchBar from "./SearchBar";
 describe("SearchBar", () => {
   it("renders with placeholder text", () => {
     render(<SearchBar value="" onChange={() => {}} />);
-    expect(
-      screen.getByPlaceholderText("Search clipboard history…")
-    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
   });
 
   it("displays the current value", () => {
@@ -21,17 +19,16 @@ describe("SearchBar", () => {
     const user = userEvent.setup();
 
     render(<SearchBar value="" onChange={onChange} />);
-    const input = screen.getByPlaceholderText("Search clipboard history…");
+    const input = screen.getByPlaceholderText("Search…");
 
     await user.type(input, "test");
-    expect(onChange).toHaveBeenCalledTimes(4); // one per character
+    expect(onChange).toHaveBeenCalledTimes(4);
     expect(onChange).toHaveBeenLastCalledWith("t");
   });
 
   it("auto-focuses the input on mount", () => {
     render(<SearchBar value="" onChange={() => {}} />);
-    const input = screen.getByPlaceholderText("Search clipboard history…");
-    // The focus happens via setTimeout, so we check the element exists
+    const input = screen.getByPlaceholderText("Search…");
     expect(input).toBeInTheDocument();
   });
 });
