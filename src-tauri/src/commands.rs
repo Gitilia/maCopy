@@ -1,3 +1,4 @@
+use crate::clipboard::{hash_content, LastHash};
 use crate::db::{ClipboardEntry, Database, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -5,6 +6,7 @@ use tauri::{Manager, State};
 
 pub struct DbState(pub Arc<Database>);
 pub struct PausedState(pub Arc<AtomicBool>);
+pub struct LastHashState(pub LastHash);
 
 #[tauri::command]
 pub fn get_entries(db: State<'_, DbState>, limit: Option<i64>) -> Result<Vec<ClipboardEntry>, String> {
@@ -64,22 +66,37 @@ pub fn save_window_size(db: State<'_, DbState>, width: i64, height: i64) -> Resu
         .map_err(|e| e.to_string())
 }
 
-/// Hide the window, wait for macOS to refocus the previous app,
-/// then simulate Cmd+V via AppleScript to paste the clipboard content.
-/// Requires Accessibility permission (System Settings → Privacy → Accessibility).
+/// Write content to the system clipboard, update the shared hash so the
+/// polling thread doesn't re-insert it, hide the window, then simulate
+/// Cmd+V via AppleScript to paste into the previously-focused app.
 #[tauri::command]
-pub async fn paste_and_refocus(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn paste_and_refocus(
+    app: tauri::AppHandle,
+    last_hash: State<'_, LastHashState>,
+    content: String,
+) -> Result<(), String> {
+    // Write to clipboard and update the shared hash BEFORE hiding,
+    // so the polling thread never sees a "new" entry.
+    {
+        let h = hash_content(content.as_bytes());
+        *last_hash.0.lock().unwrap() = h;
+    }
+
+    // arboard must be created on the current thread
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|e| format!("clipboard open failed: {}", e))?;
+    clipboard
+        .set_text(&content)
+        .map_err(|e| format!("clipboard write failed: {}", e))?;
+
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
 
-    // macOS needs time to refocus the previous application
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
     #[cfg(target_os = "macos")]
     {
-        // Activate the frontmost app explicitly, then send Cmd+V.
-        // Using tokio::process::Command to avoid blocking the async runtime.
         let script = r#"
 tell application "System Events"
     set frontApp to name of first application process whose frontmost is true

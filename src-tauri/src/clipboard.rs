@@ -3,22 +3,30 @@ use arboard::Clipboard;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Hash arbitrary bytes for deduplication.
-fn hash_content(data: &[u8]) -> String {
+pub fn hash_content(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hex::encode(hasher.finalize())
 }
 
+/// Shared state so paste_and_refocus can update the hash the polling
+/// thread compares against, preventing re-insertion of pasted content.
+pub type LastHash = Arc<Mutex<String>>;
+
 /// Spawns a background thread that polls the system clipboard every 500ms.
 /// When new content is detected (by comparing SHA-256 hashes), it is persisted
 /// to SQLite. The `paused` flag lets the user freeze monitoring from the tray.
-pub fn start_polling(db: Arc<Database>, paused: Arc<AtomicBool>) {
+/// Returns the shared `LastHash` so other commands can update it.
+pub fn start_polling(db: Arc<Database>, paused: Arc<AtomicBool>) -> LastHash {
+    let initial = db.latest_hash().ok().flatten().unwrap_or_default();
+    let last_hash: LastHash = Arc::new(Mutex::new(initial));
+    let hash_for_thread = last_hash.clone();
+
     std::thread::spawn(move || {
-        // arboard::Clipboard must live on the thread that created it (macOS requirement)
         let mut clipboard = match Clipboard::new() {
             Ok(c) => c,
             Err(e) => {
@@ -27,8 +35,6 @@ pub fn start_polling(db: Arc<Database>, paused: Arc<AtomicBool>) {
             }
         };
 
-        let mut last_hash = db.latest_hash().ok().flatten().unwrap_or_default();
-
         loop {
             std::thread::sleep(Duration::from_millis(500));
 
@@ -36,14 +42,14 @@ pub fn start_polling(db: Arc<Database>, paused: Arc<AtomicBool>) {
                 continue;
             }
 
-            // Try text first, then image
+            let current_hash = hash_for_thread.lock().unwrap().clone();
+
             if let Ok(text) = clipboard.get_text() {
                 if !text.trim().is_empty() {
                     let h = hash_content(text.as_bytes());
-                    if h != last_hash {
-                        last_hash = h.clone();
+                    if h != current_hash {
+                        *hash_for_thread.lock().unwrap() = h.clone();
 
-                        // Detect file paths: lines that start with / and exist on disk
                         let content_type = if text.lines().all(|l| {
                             let trimmed = l.trim();
                             !trimmed.is_empty() && std::path::Path::new(trimmed).exists()
@@ -60,10 +66,9 @@ pub fn start_polling(db: Arc<Database>, paused: Arc<AtomicBool>) {
                     }
                 }
             } else if let Ok(img) = clipboard.get_image() {
-                // Encode RGBA pixels to PNG, then base64 for storage
                 let h = hash_content(&img.bytes);
-                if h != last_hash {
-                    last_hash = h.clone();
+                if h != current_hash {
+                    *hash_for_thread.lock().unwrap() = h.clone();
 
                     if let Ok(png_data) = encode_rgba_to_png(
                         img.width as u32,
@@ -81,6 +86,8 @@ pub fn start_polling(db: Arc<Database>, paused: Arc<AtomicBool>) {
             }
         }
     });
+
+    last_hash
 }
 
 fn encode_rgba_to_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, png::EncodingError> {
@@ -122,13 +129,12 @@ mod tests {
     #[test]
     fn hash_content_is_hex_sha256() {
         let h = hash_content(b"test");
-        assert_eq!(h.len(), 64); // SHA-256 = 32 bytes = 64 hex chars
+        assert_eq!(h.len(), 64);
         assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]
     fn encode_rgba_to_png_produces_valid_png() {
-        // 2x2 red pixels (RGBA)
         let rgba = vec![
             255, 0, 0, 255, 255, 0, 0, 255,
             255, 0, 0, 255, 255, 0, 0, 255,
@@ -137,14 +143,12 @@ mod tests {
         assert!(result.is_ok());
         let png_data = result.unwrap();
         assert!(png_data.len() > 8);
-        // PNG magic bytes
         assert_eq!(&png_data[..4], b"\x89PNG");
     }
 
     #[test]
     fn encode_rgba_empty_image() {
         let result = encode_rgba_to_png(0, 0, &[]);
-        // 0x0 image should either succeed or fail gracefully
         assert!(result.is_ok() || result.is_err());
     }
 }

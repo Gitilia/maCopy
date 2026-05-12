@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+// clipboard write now happens in Rust's paste_and_refocus command
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import SearchBar from "./components/SearchBar";
 import ClipboardList from "./components/ClipboardList";
@@ -86,11 +86,10 @@ export default function App() {
     async (entriesToPaste: ClipboardEntry[]) => {
       if (entriesToPaste.length === 0) return;
       try {
-        const combined = entriesToPaste
+        const content = entriesToPaste
           .map((e) => e.content)
           .join("\n");
-        await writeText(combined);
-        await invoke("paste_and_refocus");
+        await invoke("paste_and_refocus", { content });
       } catch (e) {
         console.error("Paste failed:", e);
       }

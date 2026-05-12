@@ -2,7 +2,7 @@ mod clipboard;
 mod commands;
 mod db;
 
-use commands::{DbState, PausedState};
+use commands::{DbState, LastHashState, PausedState};
 use db::Database;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -154,6 +154,7 @@ pub fn run() {
         )
         .manage(DbState(db.clone()))
         .manage(PausedState(paused.clone()))
+        // LastHashState is added in .setup() after start_polling returns it
         .invoke_handler(tauri::generate_handler![
             commands::get_entries,
             commands::search_entries,
@@ -227,7 +228,8 @@ pub fn run() {
                 });
             }
 
-            clipboard::start_polling(db_for_polling, paused_for_polling);
+            let last_hash = clipboard::start_polling(db_for_polling, paused_for_polling);
+            app.manage(LastHashState(last_hash));
 
             Ok(())
         })

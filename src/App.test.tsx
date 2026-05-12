@@ -1,12 +1,10 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import App from "./App";
 import { makeEntry, makeSettings, resetIdCounter } from "./test/factories";
 
 const mockInvoke = vi.mocked(invoke);
-const mockWriteText = vi.mocked(writeText);
 
 function mockTauriCommands(
   entries = [makeEntry({ content: "First" }), makeEntry({ content: "Second" })],
@@ -77,10 +75,9 @@ describe("App", () => {
     });
   });
 
-  it("invokes paste_and_refocus when clicking an entry", async () => {
+  it("invokes paste_and_refocus with content when clicking an entry", async () => {
     const entries = [makeEntry({ content: "Click me" })];
     mockTauriCommands(entries);
-    mockWriteText.mockResolvedValue(undefined);
 
     render(<App />);
 
@@ -91,8 +88,9 @@ describe("App", () => {
     fireEvent.click(screen.getByText("Click me"));
 
     await waitFor(() => {
-      expect(mockWriteText).toHaveBeenCalledWith("Click me");
-      expect(mockInvoke).toHaveBeenCalledWith("paste_and_refocus");
+      expect(mockInvoke).toHaveBeenCalledWith("paste_and_refocus", {
+        content: "Click me",
+      });
     });
   });
 
