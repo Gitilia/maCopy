@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Settings } from "../types";
 
@@ -19,11 +19,17 @@ const POSITION_OPTIONS: { value: string; label: string }[] = [
   { value: "bottom-left", label: "Bottom left" },
 ];
 
-export default function SettingsPanel({ settings, onClose, onUpdate }: Props) {
+export default function SettingsPanel({ settings: initialSettings, onClose, onUpdate }: Props) {
+  const [settings, setSettings] = useState<Settings>(initialSettings);
+
   const updateSetting = useCallback(
     async (key: string, value: string) => {
+      // Optimistically update local state for instant visual feedback
+      setSettings((prev) => ({ ...prev, [key]: parseSettingValue(key, value) }));
+
       await invoke("set_setting", { key, value });
       const updated: Settings = await invoke("get_settings");
+      setSettings(updated);
       onUpdate(updated);
     },
     [onUpdate]
@@ -120,6 +126,13 @@ export default function SettingsPanel({ settings, onClose, onUpdate }: Props) {
       </div>
     </div>
   );
+}
+
+function parseSettingValue(key: string, value: string): unknown {
+  if (key === "launch_at_login" || key === "show_images") return value === "true";
+  if (key === "max_history" || key === "window_width" || key === "window_height")
+    return parseInt(value, 10);
+  return value;
 }
 
 function ToggleRow({

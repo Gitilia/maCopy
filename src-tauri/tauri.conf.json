@@ -21,7 +21,7 @@
         "minWidth": 320,
         "minHeight": 300,
         "decorations": true,
-        "titleBarStyle": "overlay",
+        "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "visible": false,
         "alwaysOnTop": true,
