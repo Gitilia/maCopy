@@ -1,12 +1,23 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { ClipboardEntry } from "../types";
+
+// Cheap, anchored regex — only matches when the *whole* trimmed entry is a
+// color literal, so it never lights up mid-paragraph substrings.
+const COLOR_RE =
+  /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|rgba?\([^)]+\)|hsla?\([^)]+\))$/i;
+
+function detectColor(text: string): string | null {
+  const t = text.trim();
+  if (t.length === 0 || t.length > 32) return null;
+  return COLOR_RE.test(t) ? t : null;
+}
 
 interface Props {
   entries: ClipboardEntry[];
   selectedIds: Set<number>;
   focusIndex: number;
   showImages: boolean;
-  onSelect: (entry: ClipboardEntry) => void;
+  onSelect: (entry: ClipboardEntry, opts?: { plain?: boolean }) => void;
   onCtrlClick: (index: number) => void;
   onShiftClick: (index: number) => void;
   onPlainClick: (index: number) => void;
@@ -46,13 +57,23 @@ function EntryPreview({
   entry: ClipboardEntry;
   showImages: boolean;
 }) {
-  if (entry.content_type === "image" && showImages) {
+  if (entry.content_type === "image") {
+    if (showImages && entry.content.startsWith("data:image")) {
+      return (
+        <img
+          src={entry.content}
+          alt="Clipboard image"
+          className="h-12 w-16 rounded object-cover bg-surface-active"
+          loading="lazy"
+          draggable={false}
+        />
+      );
+    }
     return (
-      <img
-        src={entry.content}
-        alt="Clipboard image"
-        className="max-h-12 max-w-full rounded object-contain"
-      />
+      <span className="inline-flex items-center gap-1.5 text-[13px] leading-snug text-text-secondary">
+        <span className="inline-block h-8 w-10 rounded bg-surface-active" />
+        Image
+      </span>
     );
   }
 
@@ -61,12 +82,117 @@ function EntryPreview({
       ? entry.content.slice(0, 160) + "…"
       : entry.content;
 
+  const color = entry.sensitive ? null : detectColor(entry.content);
+
   return (
-    <span className="text-[13px] leading-snug text-text-primary line-clamp-2 break-all">
-      {display}
+    <span className="inline-flex items-center gap-1.5">
+      {color && (
+        <span
+          className="inline-block h-3 w-3 rounded-full border border-border shrink-0"
+          style={{ backgroundColor: color }}
+          title={color}
+        />
+      )}
+      <span
+        className={`text-[13px] leading-snug line-clamp-2 break-all ${
+          entry.sensitive ? "text-text-secondary font-mono tracking-wide" : "text-text-primary"
+        }`}
+      >
+        {display || "(empty)"}
+      </span>
     </span>
   );
 }
+
+interface RowProps {
+  entry: ClipboardEntry;
+  index: number;
+  isSelected: boolean;
+  isFocused: boolean;
+  showImages: boolean;
+  onSelect: (entry: ClipboardEntry, opts?: { plain?: boolean }) => void;
+  onCtrlClick: (index: number) => void;
+  onShiftClick: (index: number) => void;
+  onContextMenu: (e: React.MouseEvent, entry: ClipboardEntry) => void;
+  setFocusIndex: (i: number) => void;
+}
+
+// Memoized so selection/focus changes elsewhere in the list don't re-render
+// every row's preview (image decode, color regex, etc.) each time.
+const Row = memo(function Row({
+  entry,
+  index: i,
+  isSelected,
+  isFocused,
+  showImages,
+  onSelect,
+  onCtrlClick,
+  onShiftClick,
+  onContextMenu,
+  setFocusIndex,
+}: RowProps) {
+  return (
+    <div
+      className={`flex items-start gap-2 px-3 py-2 cursor-pointer transition-colors
+        ${isSelected ? "bg-accent/10" : ""}
+        ${isFocused && !isSelected ? "bg-surface-hover" : ""}
+        ${!isSelected && !isFocused ? "hover:bg-surface-hover" : ""}`}
+      onMouseDown={(e) => {
+        // Use mousedown so paste wins the race against window blur/hide.
+        if (e.button !== 0) return;
+        if (e.metaKey || e.ctrlKey) {
+          e.preventDefault();
+          onCtrlClick(i);
+          return;
+        }
+        if (e.shiftKey) {
+          e.preventDefault();
+          onShiftClick(i);
+          return;
+        }
+        e.preventDefault();
+        // ⌥/Alt = paste without formatting
+        onSelect(entry, { plain: e.altKey });
+      }}
+      onClick={(e) => {
+        // Prevent the follow-up click from doing anything extra.
+        e.preventDefault();
+      }}
+      onContextMenu={(e) => onContextMenu(e, entry)}
+      onMouseEnter={() => setFocusIndex(i)}
+    >
+      {/* Left column: shortcut badge or type */}
+      <div className="w-6 text-center shrink-0 pt-0.5">
+        {entry.sensitive ? (
+          <span className="text-[10px] text-danger opacity-80" title="Sensitive — redacted in list">
+            ••
+          </span>
+        ) : i < 9 ? (
+          <span className="text-[10px] font-mono text-text-secondary opacity-60">
+            ⌘{i + 1}
+          </span>
+        ) : (
+          <TypeBadge type={entry.content_type} />
+        )}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 min-w-0">
+        <EntryPreview entry={entry} showImages={showImages} />
+      </div>
+
+      {/* Right column: meta */}
+      <div className="shrink-0 flex flex-col items-end gap-0.5 pt-0.5">
+        {entry.pinned && (
+          <span className="text-[9px] font-semibold text-pin tracking-wide">PIN</span>
+        )}
+        <span className="text-[10px] text-text-secondary tabular-nums">
+          {timeAgo(entry.created_at)}
+        </span>
+      </div>
+    </div>
+  );
+});
 
 export default function ClipboardList({
   entries,
@@ -76,7 +202,6 @@ export default function ClipboardList({
   onSelect,
   onCtrlClick,
   onShiftClick,
-  onPlainClick,
   onContextMenu,
   setFocusIndex,
 }: Props) {
@@ -100,57 +225,21 @@ export default function ClipboardList({
 
   return (
     <div ref={listRef} className="divide-y divide-border">
-      {entries.map((entry, i) => {
-        const isSelected = selectedIds.has(entry.id);
-        const isFocused = i === focusIndex;
-
-        return (
-          <div
-            key={entry.id}
-            className={`flex items-start gap-2 px-3 py-2 cursor-pointer transition-colors
-              ${isSelected ? "bg-accent/10" : ""}
-              ${isFocused && !isSelected ? "bg-surface-hover" : ""}
-              ${!isSelected && !isFocused ? "hover:bg-surface-hover" : ""}`}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey) {
-                onCtrlClick(i);
-              } else if (e.shiftKey) {
-                onShiftClick(i);
-              } else {
-                onSelect(entry);
-              }
-            }}
-            onContextMenu={(e) => onContextMenu(e, entry)}
-            onMouseEnter={() => setFocusIndex(i)}
-          >
-            {/* Left column: shortcut badge or type */}
-            <div className="w-6 text-center shrink-0 pt-0.5">
-              {i < 9 ? (
-                <span className="text-[10px] font-mono text-text-secondary opacity-60">
-                  ⌘{i + 1}
-                </span>
-              ) : (
-                <TypeBadge type={entry.content_type} />
-              )}
-            </div>
-
-            {/* Content */}
-            <div className="flex-1 min-w-0">
-              <EntryPreview entry={entry} showImages={showImages} />
-            </div>
-
-            {/* Right column: meta */}
-            <div className="shrink-0 flex flex-col items-end gap-0.5 pt-0.5">
-              {entry.pinned && (
-                <span className="text-[9px] font-semibold text-pin tracking-wide">PIN</span>
-              )}
-              <span className="text-[10px] text-text-secondary tabular-nums">
-                {timeAgo(entry.created_at)}
-              </span>
-            </div>
-          </div>
-        );
-      })}
+      {entries.map((entry, i) => (
+        <Row
+          key={entry.id}
+          entry={entry}
+          index={i}
+          isSelected={selectedIds.has(entry.id)}
+          isFocused={i === focusIndex}
+          showImages={showImages}
+          onSelect={onSelect}
+          onCtrlClick={onCtrlClick}
+          onShiftClick={onShiftClick}
+          onContextMenu={onContextMenu}
+          setFocusIndex={setFocusIndex}
+        />
+      ))}
     </div>
   );
 }

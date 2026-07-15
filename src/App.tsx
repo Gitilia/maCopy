@@ -1,13 +1,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-// clipboard write now happens in Rust's paste_and_refocus command
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import SearchBar from "./components/SearchBar";
 import ClipboardList from "./components/ClipboardList";
 import SettingsPanel from "./components/SettingsPanel";
 import ContextMenu from "./components/ContextMenu";
 import type { ClipboardEntry, Settings } from "./types";
+import { DISPLAY_LIMIT } from "./types";
+import { applyTransform, type TransformId } from "./transforms";
+
+function entriesFingerprint(entries: ClipboardEntry[]): string {
+  return entries.map((e) => `${e.id}:${e.pinned ? 1 : 0}:${e.content_hash}`).join("|");
+}
 
 export default function App() {
   const [entries, setEntries] = useState<ClipboardEntry[]>([]);
@@ -23,20 +28,29 @@ export default function App() {
     entry: ClipboardEntry;
   } | null>(null);
 
-  const pollRef = useRef<ReturnType<typeof setInterval>>();
   const resizeTimer = useRef<ReturnType<typeof setTimeout>>();
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>();
+  const fingerprintRef = useRef("");
+  const latestIdRef = useRef<number | null>(null);
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
-  const loadEntries = useCallback(async () => {
+  const loadEntries = useCallback(async (force = false) => {
     try {
-      const limit = settings?.max_history ?? 10000;
-      const data: ClipboardEntry[] = query.trim()
-        ? await invoke("search_entries", { query, limit })
-        : await invoke("get_entries", { limit });
+      const q = queryRef.current;
+      const data: ClipboardEntry[] = q.trim()
+        ? await invoke("search_entries", { query: q, limit: DISPLAY_LIMIT })
+        : await invoke("get_entries", { limit: DISPLAY_LIMIT });
+      const fp = entriesFingerprint(data);
+      const maxId = data.reduce((m, e) => Math.max(m, e.id), 0);
+      if (!force && fp === fingerprintRef.current) return;
+      fingerprintRef.current = fp;
+      latestIdRef.current = maxId || null;
       setEntries(data);
     } catch (e) {
       console.error("Failed to load entries:", e);
     }
-  }, [query, settings?.max_history]);
+  }, []);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -49,20 +63,49 @@ export default function App() {
 
   useEffect(() => {
     loadSettings();
-  }, [loadSettings]);
+    loadEntries(true);
+  }, [loadSettings, loadEntries]);
 
+  // Refresh when history changes or the picker becomes visible again.
   useEffect(() => {
-    loadEntries();
-    pollRef.current = setInterval(loadEntries, 1000);
-    return () => clearInterval(pollRef.current);
+    const unsubs: Array<() => void> = [];
+
+    listen("clipboard-changed", () => {
+      loadEntries();
+    }).then((fn) => unsubs.push(fn));
+
+    listen("open-settings", () => setShowSettings(true)).then((fn) => unsubs.push(fn));
+
+    const win = getCurrentWindow();
+    win.onFocusChanged(({ payload: focused }) => {
+      if (focused) loadEntries();
+    }).then((unlisten) => unsubs.push(unlisten));
+
+    // Cheap fallback: only ask for the latest id while focused, not full rows.
+    const cheapPoll = setInterval(async () => {
+      try {
+        if (document.hidden) return;
+        const latest: number | null = await invoke("latest_entry_id");
+        if (latest != null && latest !== latestIdRef.current) {
+          loadEntries();
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 2500);
+
+    return () => {
+      clearInterval(cheapPoll);
+      unsubs.forEach((fn) => fn());
+    };
   }, [loadEntries]);
 
+  // Debounced search — typing should not hammer SQLite / IPC.
   useEffect(() => {
-    const unlisten = listen("open-settings", () => setShowSettings(true));
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, []);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => loadEntries(true), 120);
+    return () => clearTimeout(searchTimer.current);
+  }, [query, loadEntries]);
 
   // Persist window size on resize (debounced)
   useEffect(() => {
@@ -81,25 +124,71 @@ export default function App() {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
+  const resolveFullContent = useCallback(async (entry: ClipboardEntry): Promise<string> => {
+    if (entry.truncated || entry.content_type === "image") {
+      const full: ClipboardEntry = await invoke("get_entry", { id: entry.id });
+      return full.content;
+    }
+    return entry.content;
+  }, []);
+
   // Copy selected entries and paste into previous app
   const pasteEntries = useCallback(
-    async (entriesToPaste: ClipboardEntry[]) => {
+    async (entriesToPaste: ClipboardEntry[], transform: TransformId = "none") => {
       if (entriesToPaste.length === 0) return;
       try {
-        const content = entriesToPaste
-          .map((e) => e.content)
-          .join("\n");
-        await invoke("paste_and_refocus", { content });
+        if (entriesToPaste.length === 1) {
+          const entry = entriesToPaste[0];
+          let content = await resolveFullContent(entry);
+          let contentType = entry.content_type;
+          if (contentType === "text" || transform !== "none") {
+            content = applyTransform(content, transform);
+            contentType = "text";
+          }
+          await invoke("paste_and_refocus", {
+            content,
+            contentType,
+          });
+          return;
+        }
+        const parts = await Promise.all(entriesToPaste.map(resolveFullContent));
+        const joined = applyTransform(parts.join("\n"), transform);
+        await invoke("paste_and_refocus", {
+          content: joined,
+          contentType: "text",
+        });
       } catch (e) {
         console.error("Paste failed:", e);
       }
     },
-    []
+    [resolveFullContent]
   );
 
   const pasteSingle = useCallback(
-    (entry: ClipboardEntry) => pasteEntries([entry]),
+    (entry: ClipboardEntry, transform: TransformId = "none") =>
+      pasteEntries([entry], transform),
     [pasteEntries]
+  );
+
+  // Copy-only: put on the system clipboard without auto-pasting or hiding
+  // the window (Ditto/Pastebot-style "build up a paste elsewhere").
+  const copyEntries = useCallback(
+    async (entriesToCopy: ClipboardEntry[]) => {
+      if (entriesToCopy.length === 0) return;
+      try {
+        if (entriesToCopy.length === 1) {
+          const entry = entriesToCopy[0];
+          const content = await resolveFullContent(entry);
+          await invoke("copy_to_clipboard", { content, contentType: entry.content_type });
+          return;
+        }
+        const parts = await Promise.all(entriesToCopy.map(resolveFullContent));
+        await invoke("copy_to_clipboard", { content: parts.join("\n"), contentType: "text" });
+      } catch (e) {
+        console.error("Copy failed:", e);
+      }
+    },
+    [resolveFullContent]
   );
 
   const handleDelete = useCallback(
@@ -108,7 +197,8 @@ export default function App() {
         await invoke("delete_entry", { id });
       }
       setSelectedIds(new Set());
-      loadEntries();
+      fingerprintRef.current = "";
+      loadEntries(true);
     },
     [loadEntries]
   );
@@ -116,14 +206,15 @@ export default function App() {
   const handleTogglePin = useCallback(
     async (id: number) => {
       await invoke("toggle_pin", { id });
-      loadEntries();
+      fingerprintRef.current = "";
+      loadEntries(true);
     },
     [loadEntries]
   );
 
   // Selection helpers
-  const selectOnly = useCallback((index: number, entries: ClipboardEntry[]) => {
-    const e = entries[index];
+  const selectOnly = useCallback((index: number, list: ClipboardEntry[]) => {
+    const e = list[index];
     if (e) {
       setSelectedIds(new Set([e.id]));
       setAnchorIndex(index);
@@ -132,12 +223,12 @@ export default function App() {
   }, []);
 
   const selectRange = useCallback(
-    (from: number, to: number, entries: ClipboardEntry[]) => {
+    (from: number, to: number, list: ClipboardEntry[]) => {
       const lo = Math.min(from, to);
       const hi = Math.max(from, to);
       const ids = new Set<number>();
       for (let i = lo; i <= hi; i++) {
-        if (entries[i]) ids.add(entries[i].id);
+        if (list[i]) ids.add(list[i].id);
       }
       setSelectedIds(ids);
       setFocusIndex(to);
@@ -146,8 +237,8 @@ export default function App() {
   );
 
   const toggleSelect = useCallback(
-    (index: number, entries: ClipboardEntry[]) => {
-      const e = entries[index];
+    (index: number, list: ClipboardEntry[]) => {
+      const e = list[index];
       if (!e) return;
       setSelectedIds((prev) => {
         const next = new Set(prev);
@@ -175,7 +266,7 @@ export default function App() {
       // Cmd+A select all
       if (e.metaKey && e.key === "a" && document.activeElement?.tagName !== "INPUT") {
         e.preventDefault();
-        setSelectedIds(new Set(entries.map((e) => e.id)));
+        setSelectedIds(new Set(entries.map((en) => en.id)));
         return;
       }
 
@@ -197,7 +288,7 @@ export default function App() {
         }
       } else if (e.key === "Enter") {
         e.preventDefault();
-        const selected = entries.filter((e) => selectedIds.has(e.id));
+        const selected = entries.filter((en) => selectedIds.has(en.id));
         if (selected.length > 0) pasteEntries(selected);
         else if (entries[focusIndex]) pasteSingle(entries[focusIndex]);
       } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -234,7 +325,6 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-surface overflow-hidden">
-      {/* Titlebar drag region — sits behind the native traffic lights */}
       <div className="titlebar-spacer shrink-0" data-tauri-drag-region />
 
       {showSettings && settings ? (
@@ -266,7 +356,9 @@ export default function App() {
               selectedIds={selectedIds}
               focusIndex={focusIndex}
               showImages={settings?.show_images ?? true}
-              onSelect={(entry) => pasteSingle(entry)}
+              onSelect={(entry, opts) =>
+                pasteSingle(entry, opts?.plain ? "plain" : "none")
+              }
               onCtrlClick={(index) => toggleSelect(index, entries)}
               onShiftClick={(index) => selectRange(anchorIndex, index, entries)}
               onPlainClick={(index) => selectOnly(index, entries)}
@@ -284,7 +376,9 @@ export default function App() {
 
           <div className="shrink-0 px-3 py-1.5 border-t border-border text-[11px] text-text-secondary flex justify-between items-center">
             <span>
-              {selectedCount > 1 ? `${selectedCount} selected` : "⌘1-9 quick paste"}
+              {selectedCount > 1
+                ? `${selectedCount} selected`
+                : "⌘1-9 paste · ⌥ click plain"}
             </span>
             <span>{entries.length} items</span>
           </div>
@@ -297,14 +391,27 @@ export default function App() {
           y={contextMenu.y}
           entry={contextMenu.entry}
           selectedCount={selectedCount}
-          onCopy={() => {
+          onPaste={(transform) => {
             const selected = entries.filter((e) => selectedIds.has(e.id));
-            pasteEntries(selected.length > 0 ? selected : [contextMenu.entry]);
+            pasteEntries(
+              selected.length > 0 ? selected : [contextMenu.entry],
+              transform ?? "none"
+            );
+            setContextMenu(null);
           }}
-          onPin={() => handleTogglePin(contextMenu.entry.id)}
+          onCopyOnly={() => {
+            const selected = entries.filter((e) => selectedIds.has(e.id));
+            copyEntries(selected.length > 0 ? selected : [contextMenu.entry]);
+            setContextMenu(null);
+          }}
+          onPin={() => {
+            handleTogglePin(contextMenu.entry.id);
+            setContextMenu(null);
+          }}
           onDelete={() => {
             const ids = selectedIds.size > 0 ? Array.from(selectedIds) : [contextMenu.entry.id];
             handleDelete(ids);
+            setContextMenu(null);
           }}
         />
       )}

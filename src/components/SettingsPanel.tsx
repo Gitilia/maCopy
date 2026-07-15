@@ -1,6 +1,56 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { Settings } from "../types";
+
+/** Map a KeyboardEvent.code to the token used in hotkey strings (e.g. "v", "`", "f5"). */
+function codeToToken(code: string): string | null {
+  if (code.startsWith("Key")) return code.slice(3).toLowerCase();
+  if (code.startsWith("Digit")) return code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code.toLowerCase();
+  const map: Record<string, string> = {
+    Backquote: "`",
+    Space: "space",
+    Enter: "enter",
+    Tab: "tab",
+    ArrowUp: "up",
+    ArrowDown: "down",
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    Minus: "-",
+    Equal: "=",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
+    Semicolon: ";",
+    Quote: "'",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+  };
+  return map[code] ?? null;
+}
+
+const TOKEN_SYMBOLS: Record<string, string> = {
+  cmd: "⌘",
+  shift: "⇧",
+  ctrl: "⌃",
+  alt: "⌥",
+  space: "Space",
+  enter: "↩",
+  tab: "⇥",
+  up: "↑",
+  down: "↓",
+  left: "←",
+  right: "→",
+};
+
+function formatHotkey(hotkey: string): string {
+  return hotkey
+    .split("+")
+    .map((t) => TOKEN_SYMBOLS[t] ?? t.toUpperCase())
+    .join("");
+}
 
 interface Props {
   settings: Settings;
@@ -21,11 +71,48 @@ const POSITION_OPTIONS: { value: string; label: string }[] = [
 
 export default function SettingsPanel({ settings: initialSettings, onClose, onUpdate }: Props) {
   const [settings, setSettings] = useState<Settings>(initialSettings);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  // Keep the toggle in sync with the real macOS Login Item (release builds).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const on = await isEnabled();
+        if (cancelled || on === initialSettings.launch_at_login) return;
+        await invoke("set_setting", { key: "launch_at_login", value: String(on) });
+        const updated: Settings = await invoke("get_settings");
+        if (!cancelled) {
+          setSettings(updated);
+          onUpdate(updated);
+        }
+      } catch {
+        // Dev / tests may lack the native plugin — ignore.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialSettings.launch_at_login, onUpdate]);
 
   const updateSetting = useCallback(
     async (key: string, value: string) => {
-      // Optimistically update local state for instant visual feedback
       setSettings((prev) => ({ ...prev, [key]: parseSettingValue(key, value) }));
+      setLoginError(null);
+
+      if (key === "launch_at_login") {
+        try {
+          if (value === "true") await enable();
+          else await disable();
+        } catch (e) {
+          setLoginError(
+            "Could not update Login Items. Use a built .app (npm run tauri build), then try again."
+          );
+          // Revert optimistic UI
+          setSettings((prev) => ({ ...prev, launch_at_login: value !== "true" }));
+          return;
+        }
+      }
 
       await invoke("set_setting", { key, value });
       const updated: Settings = await invoke("get_settings");
@@ -66,11 +153,24 @@ export default function SettingsPanel({ settings: initialSettings, onClose, onUp
           checked={settings.launch_at_login}
           onChange={(v) => updateSetting("launch_at_login", String(v))}
         />
+        {loginError && <p className="text-[12px] text-danger -mt-3">{loginError}</p>}
+        <p className="text-[11px] text-text-secondary -mt-3">
+          Opens maCopy when you log in to your Mac (Login Items). Needs the installed .app, not just
+          `tauri dev`.
+        </p>
 
         <ToggleRow
           label="Show image previews"
           checked={settings.show_images}
           onChange={(v) => updateSetting("show_images", String(v))}
+        />
+
+        <HotkeyRow
+          hotkey={settings.hotkey}
+          onSaved={(updated) => {
+            setSettings(updated);
+            onUpdate(updated);
+          }}
         />
 
         <div>
@@ -133,6 +233,80 @@ function parseSettingValue(key: string, value: string): unknown {
   if (key === "max_history" || key === "window_width" || key === "window_height")
     return parseInt(value, 10);
   return value;
+}
+
+function HotkeyRow({
+  hotkey,
+  onSaved,
+}: {
+  hotkey: string;
+  onSaved: (settings: Settings) => void;
+}) {
+  const [recording, setRecording] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!recording) return;
+
+    const handleKeyDown = async (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === "Escape") {
+        setRecording(false);
+        return;
+      }
+
+      const token = codeToToken(e.code);
+      if (!token) return; // modifier-only or unsupported key — keep waiting
+
+      const mods: string[] = [];
+      if (e.metaKey) mods.push("cmd");
+      if (e.ctrlKey) mods.push("ctrl");
+      if (e.altKey) mods.push("alt");
+      if (e.shiftKey) mods.push("shift");
+      if (mods.length === 0) {
+        setError("Include at least one modifier (⌘ ⌃ ⌥ ⇧)");
+        return;
+      }
+
+      const newHotkey = [...mods, token].join("+");
+      setRecording(false);
+      setError(null);
+      try {
+        await invoke("set_hotkey", { hotkey: newHotkey });
+        const updated: Settings = await invoke("get_settings");
+        onSaved(updated);
+      } catch (err) {
+        setError(String(err));
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [recording, onSaved]);
+
+  return (
+    <div>
+      <label className="block text-[13px] font-medium text-text-primary mb-2">
+        Global hotkey
+      </label>
+      <button
+        onClick={() => {
+          setError(null);
+          setRecording((r) => !r);
+        }}
+        className={`w-full py-1.5 rounded text-[13px] font-medium transition-colors border
+          ${recording
+            ? "border-accent text-accent bg-accent/10 animate-pulse"
+            : "border-border bg-surface-hover text-text-primary hover:bg-surface-active"
+          }`}
+      >
+        {recording ? "Press shortcut… (Esc to cancel)" : formatHotkey(hotkey)}
+      </button>
+      {error && <p className="mt-1.5 text-[12px] text-danger">{error}</p>}
+    </div>
+  );
 }
 
 function ToggleRow({

@@ -5,6 +5,10 @@ export interface ClipboardEntry {
   created_at: string;
   pinned: boolean;
   content_hash: string;
+  /** True when `content` is a preview stub — fetch full via get_entry before paste. */
+  truncated?: boolean;
+  /** Preview is redacted (password/card/banking); full value still pastes. */
+  sensitive?: boolean;
 }
 
 export interface Settings {
@@ -14,4 +18,8 @@ export interface Settings {
   window_position: "cursor" | "center" | "top-right" | "top-left" | "bottom-right" | "bottom-left";
   window_width: number;
   window_height: number;
+  hotkey: string;
 }
+
+/** How many history rows to request for the picker UI. */
+export const DISPLAY_LIMIT = 150;

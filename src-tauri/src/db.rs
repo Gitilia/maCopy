@@ -3,6 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+/// Max chars sent to the UI for text previews. Full content stays in SQLite.
+pub const PREVIEW_MAX_CHARS: usize = 200;
+
+/// Soft cap for how many rows a list/search IPC response returns.
+pub const DISPLAY_LIMIT: i64 = 150;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipboardEntry {
     pub id: i64,
@@ -11,6 +17,12 @@ pub struct ClipboardEntry {
     pub created_at: String,
     pub pinned: bool,
     pub content_hash: String,
+    /// True when `content` is a preview stub (text truncated or image blob omitted).
+    #[serde(default)]
+    pub truncated: bool,
+    /// True when list preview is redacted (password / card / banking); paste still uses full value.
+    #[serde(default)]
+    pub sensitive: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,7 +33,12 @@ pub struct Settings {
     pub window_position: String,
     pub window_width: i64,
     pub window_height: i64,
+    pub hotkey: String,
 }
+
+pub const DEFAULT_HOTKEY: &str = "ctrl+`";
+/// Previous default — conflicts with macOS “cycle windows of front app”.
+pub const LEGACY_DEFAULT_HOTKEY: &str = "cmd+`";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -32,6 +49,7 @@ impl Default for Settings {
             window_position: "cursor".to_string(),
             window_width: 420,
             window_height: 560,
+            hotkey: DEFAULT_HOTKEY.to_string(),
         }
     }
 }
@@ -48,11 +66,23 @@ impl Database {
         }
 
         let conn = Connection::open(&db_path)?;
+        Self::apply_speed_pragmas(&conn);
         let db = Self {
             conn: Mutex::new(conn),
         };
         db.init_tables()?;
         Ok(db)
+    }
+
+    /// WAL lets the UI read while the polling thread writes; NORMAL sync is
+    /// safe for local app data and much faster than the FULL default.
+    fn apply_speed_pragmas(conn: &Connection) {
+        let _ = conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA mmap_size = 67108864;",
+        );
     }
 
     /// In-memory database for unit tests.
@@ -75,13 +105,14 @@ impl Database {
         let conn = self.conn.lock().unwrap();
 
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS clipboard_entries (
+            "            CREATE TABLE IF NOT EXISTS clipboard_entries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 content TEXT NOT NULL,
                 content_type TEXT NOT NULL DEFAULT 'text',
                 created_at TEXT NOT NULL,
                 pinned INTEGER NOT NULL DEFAULT 0,
-                content_hash TEXT NOT NULL
+                content_hash TEXT NOT NULL,
+                thumbnail TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_created_at ON clipboard_entries(created_at DESC);
@@ -114,6 +145,12 @@ impl Database {
             );",
         )?;
 
+        // Migrate existing DBs that predate the thumbnail column.
+        let _ = conn.execute(
+            "ALTER TABLE clipboard_entries ADD COLUMN thumbnail TEXT",
+            [],
+        );
+
         // Seed default settings if absent
         let defaults = Settings::default();
         conn.execute(
@@ -140,6 +177,25 @@ impl Database {
             "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
             params!["window_height", defaults.window_height.to_string()],
         )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params!["hotkey", &defaults.hotkey],
+        )?;
+
+        // Migrate installs that still use Cmd+` (steals macOS window-cycle).
+        let current_hotkey: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'hotkey'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| defaults.hotkey.clone());
+        if current_hotkey == LEGACY_DEFAULT_HOTKEY {
+            conn.execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'hotkey'",
+                params![DEFAULT_HOTKEY],
+            )?;
+        }
 
         Ok(())
     }
@@ -149,15 +205,103 @@ impl Database {
         content: &str,
         content_type: &str,
         content_hash: &str,
+        thumbnail: Option<&str>,
     ) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO clipboard_entries (content, content_type, created_at, pinned, content_hash)
-             VALUES (?1, ?2, ?3, 0, ?4)",
-            params![content, content_type, now, content_hash],
+            "INSERT INTO clipboard_entries (content, content_type, created_at, pinned, content_hash, thumbnail)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5)",
+            params![content, content_type, now, content_hash, thumbnail],
         )?;
         Ok(conn.last_insert_rowid())
+    }
+
+    /// Build missing image thumbnails from stored full PNGs (best-effort, capped).
+    pub fn backfill_thumbnails(&self, max: usize) -> usize {
+        let rows: Vec<(i64, String)> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = match conn.prepare(
+                "SELECT id, content FROM clipboard_entries
+                 WHERE content_type = 'image'
+                   AND (thumbnail IS NULL OR thumbnail = '')
+                 ORDER BY id DESC
+                 LIMIT ?1",
+            ) {
+                Ok(s) => s,
+                Err(_) => return 0,
+            };
+            stmt.query_map(params![max as i64], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+        };
+
+        let mut done = 0;
+        for (id, content) in rows {
+            if let Ok((w, h, rgba)) = crate::image_util::data_uri_to_rgba(&content) {
+                if let Ok(thumb) = crate::image_util::make_thumbnail_data_uri(w, h, &rgba) {
+                    let conn = self.conn.lock().unwrap();
+                    if conn
+                        .execute(
+                            "UPDATE clipboard_entries SET thumbnail = ?1 WHERE id = ?2",
+                            params![thumb, id],
+                        )
+                        .is_ok()
+                    {
+                        done += 1;
+                    }
+                }
+            }
+        }
+        done
+    }
+
+    /// Lightweight change detector for the UI (avoids shipping full rows).
+    pub fn latest_entry_id(&self) -> SqlResult<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        let id = conn
+            .query_row(
+                "SELECT id FROM clipboard_entries ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok();
+        Ok(id)
+    }
+
+    pub fn get_entry(&self, id: i64) -> SqlResult<Option<ClipboardEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, content, content_type, created_at, pinned, content_hash
+             FROM clipboard_entries WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![id], map_full_entry)?;
+        match rows.next() {
+            Some(Ok(e)) => Ok(Some(e)),
+            Some(Err(e)) => Err(e),
+            None => Ok(None),
+        }
+    }
+
+    fn map_preview_entry(row: &rusqlite::Row<'_>) -> SqlResult<ClipboardEntry> {
+        let content_type: String = row.get(2)?;
+        let raw: String = row.get(1)?;
+        let thumbnail: Option<String> = row.get(6)?;
+        let (content, truncated, sensitive) =
+            preview_content(&content_type, &raw, thumbnail.as_deref());
+        Ok(ClipboardEntry {
+            id: row.get(0)?,
+            content,
+            content_type,
+            created_at: row.get(3)?,
+            pinned: row.get::<_, i32>(4)? != 0,
+            content_hash: row.get(5)?,
+            truncated,
+            sensitive,
+        })
     }
 
     /// Check if the most recent entry already has this hash (dedup).
@@ -173,51 +317,36 @@ impl Database {
 
     pub fn get_entries(&self, limit: i64) -> SqlResult<Vec<ClipboardEntry>> {
         let conn = self.conn.lock().unwrap();
+        let limit = limit.clamp(1, DISPLAY_LIMIT);
         // Pinned first, then by recency
         let mut stmt = conn.prepare(
-            "SELECT id, content, content_type, created_at, pinned, content_hash
+            "SELECT id, content, content_type, created_at, pinned, content_hash, thumbnail
              FROM clipboard_entries
              ORDER BY pinned DESC, id DESC
              LIMIT ?1",
         )?;
         let entries = stmt
-            .query_map(params![limit], |row| {
-                Ok(ClipboardEntry {
-                    id: row.get(0)?,
-                    content: row.get(1)?,
-                    content_type: row.get(2)?,
-                    created_at: row.get(3)?,
-                    pinned: row.get::<_, i32>(4)? != 0,
-                    content_hash: row.get(5)?,
-                })
-            })?
+            .query_map(params![limit], Self::map_preview_entry)?
             .collect::<SqlResult<Vec<_>>>()?;
         Ok(entries)
     }
 
     pub fn search_entries(&self, query: &str, limit: i64) -> SqlResult<Vec<ClipboardEntry>> {
         let conn = self.conn.lock().unwrap();
+        let limit = limit.clamp(1, DISPLAY_LIMIT);
         // FTS5 match query — prefix search with *
         let fts_query = format!("{}*", query.replace('"', "\"\""));
         let mut stmt = conn.prepare(
-            "SELECT e.id, e.content, e.content_type, e.created_at, e.pinned, e.content_hash
+            "SELECT e.id, e.content, e.content_type, e.created_at, e.pinned, e.content_hash, e.thumbnail
              FROM clipboard_entries e
              JOIN clipboard_fts f ON e.id = f.rowid
              WHERE clipboard_fts MATCH ?1
+               AND e.content_type = 'text'
              ORDER BY e.pinned DESC, e.id DESC
              LIMIT ?2",
         )?;
         let entries = stmt
-            .query_map(params![fts_query, limit], |row| {
-                Ok(ClipboardEntry {
-                    id: row.get(0)?,
-                    content: row.get(1)?,
-                    content_type: row.get(2)?,
-                    created_at: row.get(3)?,
-                    pinned: row.get::<_, i32>(4)? != 0,
-                    content_hash: row.get(5)?,
-                })
-            })?
+            .query_map(params![fts_query, limit], Self::map_preview_entry)?
             .collect::<SqlResult<Vec<_>>>()?;
         Ok(entries)
     }
@@ -277,6 +406,7 @@ impl Database {
             window_position: get("window_position", "cursor"),
             window_width: get("window_width", "420").parse().unwrap_or(420),
             window_height: get("window_height", "560").parse().unwrap_or(560),
+            hotkey: get("hotkey", DEFAULT_HOTKEY),
         })
     }
 
@@ -288,6 +418,42 @@ impl Database {
         )?;
         Ok(())
     }
+}
+
+fn map_full_entry(row: &rusqlite::Row<'_>) -> SqlResult<ClipboardEntry> {
+    Ok(ClipboardEntry {
+        id: row.get(0)?,
+        content: row.get(1)?,
+        content_type: row.get(2)?,
+        created_at: row.get(3)?,
+        pinned: row.get::<_, i32>(4)? != 0,
+        content_hash: row.get(5)?,
+        truncated: false,
+        sensitive: false,
+    })
+}
+
+fn preview_content(
+    content_type: &str,
+    raw: &str,
+    thumbnail: Option<&str>,
+) -> (String, bool, bool) {
+    if content_type == "image" {
+        if let Some(thumb) = thumbnail.filter(|t| !t.is_empty()) {
+            return (thumb.to_string(), true, false);
+        }
+        return (String::new(), true, false);
+    }
+
+    if let Some(kind) = crate::redact::classify_sensitive(raw) {
+        return (crate::redact::redact_preview(raw, kind), true, true);
+    }
+
+    if raw.chars().count() > PREVIEW_MAX_CHARS {
+        let preview: String = raw.chars().take(PREVIEW_MAX_CHARS).collect();
+        return (preview, true, false);
+    }
+    (raw.to_string(), false, false)
 }
 
 #[cfg(test)]
@@ -310,6 +476,22 @@ mod tests {
         assert_eq!(s.window_position, "cursor");
         assert_eq!(s.window_width, 420);
         assert_eq!(s.window_height, 560);
+        assert_eq!(s.hotkey, DEFAULT_HOTKEY);
+    }
+
+    #[test]
+    fn hotkey_setting_persists() {
+        let db = test_db();
+        db.set_setting("hotkey", "cmd+shift+v").unwrap();
+        assert_eq!(db.get_settings().unwrap().hotkey, "cmd+shift+v");
+    }
+
+    #[test]
+    fn migrates_legacy_cmd_backtick_default() {
+        let db = test_db();
+        db.set_setting("hotkey", LEGACY_DEFAULT_HOTKEY).unwrap();
+        db.init_tables().unwrap();
+        assert_eq!(db.get_settings().unwrap().hotkey, DEFAULT_HOTKEY);
     }
 
     #[test]
@@ -324,7 +506,7 @@ mod tests {
     #[test]
     fn insert_and_get_entry() {
         let db = test_db();
-        let id = db.insert_entry("hello world", "text", "hash1").unwrap();
+        let id = db.insert_entry("hello world", "text", "hash1", None).unwrap();
         assert!(id > 0);
 
         let entries = db.get_entries(100).unwrap();
@@ -337,9 +519,9 @@ mod tests {
     #[test]
     fn entries_ordered_newest_first() {
         let db = test_db();
-        db.insert_entry("first", "text", "h1").unwrap();
-        db.insert_entry("second", "text", "h2").unwrap();
-        db.insert_entry("third", "text", "h3").unwrap();
+        db.insert_entry("first", "text", "h1", None).unwrap();
+        db.insert_entry("second", "text", "h2", None).unwrap();
+        db.insert_entry("third", "text", "h3", None).unwrap();
 
         let entries = db.get_entries(100).unwrap();
         assert_eq!(entries[0].content, "third");
@@ -351,7 +533,7 @@ mod tests {
     fn get_entries_respects_limit() {
         let db = test_db();
         for i in 0..10 {
-            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i)).unwrap();
+            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i), None).unwrap();
         }
         assert_eq!(db.get_entries(3).unwrap().len(), 3);
     }
@@ -367,8 +549,8 @@ mod tests {
     #[test]
     fn latest_hash_returns_most_recent() {
         let db = test_db();
-        db.insert_entry("a", "text", "hash_a").unwrap();
-        db.insert_entry("b", "text", "hash_b").unwrap();
+        db.insert_entry("a", "text", "hash_a", None).unwrap();
+        db.insert_entry("b", "text", "hash_b", None).unwrap();
         assert_eq!(db.latest_hash().unwrap(), Some("hash_b".to_string()));
     }
 
@@ -377,7 +559,7 @@ mod tests {
     #[test]
     fn delete_entry_removes_it() {
         let db = test_db();
-        let id = db.insert_entry("to delete", "text", "hd").unwrap();
+        let id = db.insert_entry("to delete", "text", "hd", None).unwrap();
         assert_eq!(db.get_entries(100).unwrap().len(), 1);
 
         db.delete_entry(id).unwrap();
@@ -395,7 +577,7 @@ mod tests {
     #[test]
     fn toggle_pin_flips_state() {
         let db = test_db();
-        let id = db.insert_entry("pin me", "text", "hp").unwrap();
+        let id = db.insert_entry("pin me", "text", "hp", None).unwrap();
 
         let pinned = db.toggle_pin(id).unwrap();
         assert!(pinned);
@@ -407,8 +589,8 @@ mod tests {
     #[test]
     fn pinned_entries_appear_first() {
         let db = test_db();
-        let id1 = db.insert_entry("old", "text", "h1").unwrap();
-        db.insert_entry("new", "text", "h2").unwrap();
+        let id1 = db.insert_entry("old", "text", "h1", None).unwrap();
+        db.insert_entry("new", "text", "h2", None).unwrap();
 
         db.toggle_pin(id1).unwrap();
 
@@ -423,9 +605,9 @@ mod tests {
     #[test]
     fn search_finds_matching_text() {
         let db = test_db();
-        db.insert_entry("the quick brown fox", "text", "h1").unwrap();
-        db.insert_entry("lazy dog sleeps", "text", "h2").unwrap();
-        db.insert_entry("quick silver", "text", "h3").unwrap();
+        db.insert_entry("the quick brown fox", "text", "h1", None).unwrap();
+        db.insert_entry("lazy dog sleeps", "text", "h2", None).unwrap();
+        db.insert_entry("quick silver", "text", "h3", None).unwrap();
 
         let results = db.search_entries("quick", 100).unwrap();
         assert_eq!(results.len(), 2);
@@ -435,8 +617,8 @@ mod tests {
     #[test]
     fn search_prefix_matching() {
         let db = test_db();
-        db.insert_entry("programming in rust", "text", "h1").unwrap();
-        db.insert_entry("rustic cabin", "text", "h2").unwrap();
+        db.insert_entry("programming in rust", "text", "h1", None).unwrap();
+        db.insert_entry("rustic cabin", "text", "h2", None).unwrap();
 
         let results = db.search_entries("rust", 100).unwrap();
         assert_eq!(results.len(), 2); // "rust" prefix matches "rust" and "rustic"
@@ -445,7 +627,7 @@ mod tests {
     #[test]
     fn search_no_match_returns_empty() {
         let db = test_db();
-        db.insert_entry("hello world", "text", "h1").unwrap();
+        db.insert_entry("hello world", "text", "h1", None).unwrap();
 
         let results = db.search_entries("zzzzz", 100).unwrap();
         assert_eq!(results.len(), 0);
@@ -454,7 +636,7 @@ mod tests {
     #[test]
     fn search_fts_stays_consistent_after_delete() {
         let db = test_db();
-        let id = db.insert_entry("unique searchable term", "text", "h1").unwrap();
+        let id = db.insert_entry("unique searchable term", "text", "h1", None).unwrap();
         assert_eq!(db.search_entries("searchable", 100).unwrap().len(), 1);
 
         db.delete_entry(id).unwrap();
@@ -467,7 +649,7 @@ mod tests {
     fn trim_keeps_max_entries() {
         let db = test_db();
         for i in 0..10 {
-            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i)).unwrap();
+            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i), None).unwrap();
         }
 
         db.trim_entries(5).unwrap();
@@ -480,11 +662,11 @@ mod tests {
     #[test]
     fn trim_preserves_pinned_entries() {
         let db = test_db();
-        let pinned_id = db.insert_entry("keep me", "text", "h0").unwrap();
+        let pinned_id = db.insert_entry("keep me", "text", "h0", None).unwrap();
         db.toggle_pin(pinned_id).unwrap();
 
         for i in 1..=10 {
-            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i)).unwrap();
+            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i), None).unwrap();
         }
 
         db.trim_entries(3).unwrap();
@@ -497,8 +679,8 @@ mod tests {
     #[test]
     fn trim_noop_when_under_limit() {
         let db = test_db();
-        db.insert_entry("a", "text", "h1").unwrap();
-        db.insert_entry("b", "text", "h2").unwrap();
+        db.insert_entry("a", "text", "h1", None).unwrap();
+        db.insert_entry("b", "text", "h2", None).unwrap();
 
         db.trim_entries(500).unwrap();
         assert_eq!(db.get_entries(100).unwrap().len(), 2);
@@ -510,7 +692,7 @@ mod tests {
     fn clear_all_removes_everything() {
         let db = test_db();
         for i in 0..5 {
-            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i)).unwrap();
+            db.insert_entry(&format!("item {}", i), "text", &format!("h{}", i), None).unwrap();
         }
         db.clear_all().unwrap();
         assert_eq!(db.get_entries(100).unwrap().len(), 0);
@@ -546,11 +728,74 @@ mod tests {
     // ── Content types ───────────────────────────────────────────────
 
     #[test]
+    fn list_entries_omit_image_blobs() {
+        let db = test_db();
+        let blob = format!("data:image/png;base64,{}", "A".repeat(5000));
+        db.insert_entry(&blob, "image", "himg", None).unwrap();
+
+        let entries = db.get_entries(100).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].truncated);
+        assert!(entries[0].content.is_empty());
+        assert!(entries[0].content.len() < blob.len());
+    }
+
+    #[test]
+    fn list_entries_return_thumbnail_preview() {
+        let db = test_db();
+        let blob = format!("data:image/png;base64,{}", "A".repeat(5000));
+        let thumb = "data:image/png;base64,thumbdata";
+        db.insert_entry(&blob, "image", "himg2", Some(thumb)).unwrap();
+
+        let entries = db.get_entries(100).unwrap();
+        assert_eq!(entries[0].content, thumb);
+        assert!(entries[0].truncated);
+        let full = db.get_entry(entries[0].id).unwrap().unwrap();
+        assert_eq!(full.content, blob);
+    }
+
+    #[test]
+    fn list_entries_truncate_long_text() {
+        let db = test_db();
+        let long = "x".repeat(PREVIEW_MAX_CHARS + 50);
+        db.insert_entry(&long, "text", "hlong", None).unwrap();
+
+        let entries = db.get_entries(100).unwrap();
+        assert!(entries[0].truncated);
+        assert_eq!(entries[0].content.chars().count(), PREVIEW_MAX_CHARS);
+    }
+
+    #[test]
+    fn get_entry_returns_full_content() {
+        let db = test_db();
+        let blob = format!("data:image/png;base64,{}", "B".repeat(2000));
+        let id = db.insert_entry(&blob, "image", "hfull", None).unwrap();
+
+        let full = db.get_entry(id).unwrap().unwrap();
+        assert!(!full.truncated);
+        assert_eq!(full.content, blob);
+    }
+
+    #[test]
+    fn list_redacts_sensitive_card_but_keeps_full() {
+        let db = test_db();
+        let card = "4111111111111111";
+        let id = db.insert_entry(card, "text", "hcard", None).unwrap();
+        let list = db.get_entries(10).unwrap();
+        assert!(list[0].sensitive);
+        assert!(list[0].content.contains("••••"));
+        assert!(!list[0].content.contains(card));
+        let full = db.get_entry(id).unwrap().unwrap();
+        assert_eq!(full.content, card);
+        assert!(!full.sensitive);
+    }
+
+    #[test]
     fn insert_different_content_types() {
         let db = test_db();
-        db.insert_entry("plain text", "text", "h1").unwrap();
-        db.insert_entry("data:image/png;base64,abc", "image", "h2").unwrap();
-        db.insert_entry("/usr/local/bin", "file", "h3").unwrap();
+        db.insert_entry("plain text", "text", "h1", None).unwrap();
+        db.insert_entry("data:image/png;base64,abc", "image", "h2", None).unwrap();
+        db.insert_entry("/usr/local/bin", "file", "h3", None).unwrap();
 
         let entries = db.get_entries(100).unwrap();
         assert_eq!(entries.len(), 3);
