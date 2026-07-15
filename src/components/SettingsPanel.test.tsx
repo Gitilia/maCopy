@@ -78,6 +78,23 @@ describe("SettingsPanel", () => {
     });
   });
 
+  it("enables macOS autostart when launching at login is turned on", async () => {
+    const { enable } = await import("@tauri-apps/plugin-autostart");
+    mockInvoke.mockResolvedValue(makeSettings({ launch_at_login: true }));
+
+    render(<SettingsPanel {...defaultProps} />);
+    const switches = screen.getAllByRole("switch");
+    fireEvent.click(switches[0]);
+
+    await waitFor(() => {
+      expect(enable).toHaveBeenCalled();
+      expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
+        key: "launch_at_login",
+        value: "true",
+      });
+    });
+  });
+
   it("invokes set_setting when changing max_history", async () => {
     mockInvoke.mockResolvedValue(makeSettings({ max_history: 1000 }));
 
@@ -90,6 +107,44 @@ describe("SettingsPanel", () => {
         value: "1000",
       });
     });
+  });
+
+  it("shows the current hotkey formatted with symbols", () => {
+    render(<SettingsPanel {...defaultProps} />);
+    expect(screen.getByText("Global hotkey")).toBeInTheDocument();
+    expect(screen.getByText("⌃`")).toBeInTheDocument();
+  });
+
+  it("enters recording mode when hotkey button clicked", () => {
+    render(<SettingsPanel {...defaultProps} />);
+    fireEvent.click(screen.getByText("⌃`"));
+    expect(screen.getByText("Press shortcut… (Esc to cancel)")).toBeInTheDocument();
+  });
+
+  it("invokes set_hotkey when a shortcut is recorded", async () => {
+    mockInvoke.mockResolvedValue(makeSettings({ hotkey: "cmd+shift+v" }));
+
+    render(<SettingsPanel {...defaultProps} />);
+    fireEvent.click(screen.getByText("⌃`"));
+    fireEvent.keyDown(window, { code: "KeyV", key: "v", metaKey: true, shiftKey: true });
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_hotkey", { hotkey: "cmd+shift+v" });
+    });
+  });
+
+  it("cancels recording on Escape", () => {
+    render(<SettingsPanel {...defaultProps} />);
+    fireEvent.click(screen.getByText("⌃`"));
+    fireEvent.keyDown(window, { code: "Escape", key: "Escape" });
+    expect(screen.getByText("⌃`")).toBeInTheDocument();
+  });
+
+  it("shows error when no modifier is pressed", () => {
+    render(<SettingsPanel {...defaultProps} />);
+    fireEvent.click(screen.getByText("⌃`"));
+    fireEvent.keyDown(window, { code: "KeyV", key: "v" });
+    expect(screen.getByText(/Include at least one modifier/)).toBeInTheDocument();
   });
 
   it("shows clear all button", () => {

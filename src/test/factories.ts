@@ -11,6 +11,8 @@ export function makeEntry(overrides: Partial<ClipboardEntry> = {}): ClipboardEnt
     created_at: new Date().toISOString(),
     pinned: false,
     content_hash: `hash_${id}`,
+    truncated: false,
+    sensitive: false,
     ...overrides,
   };
 }
@@ -23,6 +25,7 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     window_position: "cursor",
     window_width: 420,
     window_height: 560,
+    hotkey: "ctrl+`",
     ...overrides,
   };
 }

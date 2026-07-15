@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import { makeEntry, makeSettings, resetIdCounter } from "./test/factories";
@@ -15,9 +15,17 @@ function mockTauriCommands(
       case "get_entries":
       case "search_entries":
         return entries;
+      case "get_entry": {
+        const id = args?.id as number | undefined;
+        return entries.find((e) => e.id === id) ?? entries[0];
+      }
+      case "latest_entry_id":
+        return entries[0]?.id ?? null;
       case "get_settings":
         return settings;
       case "paste_and_refocus":
+        return undefined;
+      case "copy_to_clipboard":
         return undefined;
       case "save_window_size":
         return undefined;
@@ -85,13 +93,36 @@ describe("App", () => {
       expect(screen.getByText("Click me")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Click me"));
+    fireEvent.mouseDown(screen.getByText("Click me"));
 
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("paste_and_refocus", {
         content: "Click me",
+        contentType: "text",
       });
     });
+  });
+
+  it("invokes copy_to_clipboard (not paste_and_refocus) from the Copy context menu action", async () => {
+    const entries = [makeEntry({ content: "Copy me" })];
+    mockTauriCommands(entries);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Copy me")).toBeInTheDocument();
+    });
+
+    fireEvent.contextMenu(screen.getByText("Copy me"));
+    fireEvent.click(await screen.findByText("Copy"));
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("copy_to_clipboard", {
+        content: "Copy me",
+        contentType: "text",
+      });
+    });
+    expect(mockInvoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
   });
 
   it("shows empty state text when there are no entries", async () => {
@@ -123,7 +154,7 @@ describe("App", () => {
     });
 
     // Ctrl+Click to select (doesn't trigger paste)
-    fireEvent.click(screen.getByText("To delete"), { metaKey: true });
+    fireEvent.mouseDown(screen.getByText("To delete"), { metaKey: true, button: 0 });
 
     // Clear the mock calls from setup
     mockInvoke.mockClear();

@@ -9,8 +9,9 @@ A fast, native macOS clipboard manager that lives in your menu bar. Built with T
 ## Features
 
 - **Menu bar app** — no dock icon, stays out of your way
-- **Global hotkey** — `Cmd+Shift+V` opens the window from anywhere
-- **Clipboard monitoring** — polls every 500ms for text, images, and file paths
+- **Global hotkey** — `` Ctrl+` `` opens the window (doesn’t steal macOS Cmd+` window-cycle); configurable in Settings
+- **Clipboard monitoring** — watches the macOS pasteboard changeCount (no busy hashing while idle); captures text, images, and file paths
+- **Fast picker** — list API returns truncated previews only (image blobs stay in SQLite until paste); refreshes on copy / window focus instead of reloading everything every second
 - **Full-text search** — instant filtering via SQLite FTS5
 - **Quick paste** — `Cmd+1` through `Cmd+9` to paste the Nth item directly into the previous app
 - **Paste & return** — clicking an entry copies it to clipboard, hides the window, and auto-pastes into the previously-focused app
@@ -19,11 +20,27 @@ A fast, native macOS clipboard manager that lives in your menu bar. Built with T
 - **Context menu** — right-click for Paste, Pin/Unpin, Delete (with multi-select support)
 - **Resizable window** — drag edges to resize; size is remembered between sessions
 - **Window positioning** — choose where the window appears: near cursor, center, or any corner (configurable in Settings)
-- **Auto-trim** — keeps up to 50K entries (configurable: 1K/5K/10K/50K)
+- **Auto-trim** — keeps up to 50K entries (configurable: 1K/5K/10K/50K); oversized images are skipped
 - **Dark/light mode** — follows macOS system appearance
-- **Privacy** — whitespace-only entries are ignored; pause monitoring from the tray
+- **Privacy** — whitespace-only entries are ignored; password/card/banking previews are redacted (full value still pastes); pause monitoring from the tray
+- **Paste plain / transforms** — ⌥-click or right-click for plain text and transforms (trim, case, JSON, …)
+- **Copy only** — right-click → Copy puts content on the clipboard without auto-pasting or hiding the window
+- **Color swatches** — hex/rgb/hsl entries (e.g. `#3366ff`) show a small color chip in the list
+- **Launch at login** — Settings toggle registers a macOS Login Item (use the built `.app`)
+- **Image thumbnails** — list shows small thumbs; full images stay in the DB until paste
 
-## Prerequisites
+## Docs
+
+| Doc | |
+|---|---|
+| [docs/GUIDE.md](docs/GUIDE.md) | **Install + usage guide** (the living doc — start here if you just want to use the app) |
+| [docs/README.md](docs/README.md) | Docs index |
+| [docs/TESTING.md](docs/TESTING.md) | Automated tests |
+| [docs/LAUNCH-AT-LOGIN.md](docs/LAUNCH-AT-LOGIN.md) | Start when Mac logs in |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | Professional / shipping checklist |
+| [docs/SHARING.md](docs/SHARING.md) | Where the app lives + how to share it with others |
+| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [ROADMAP.md](ROADMAP.md) | Next features + brainstorm |
 
 - **macOS** 10.15+
 - **Rust** 1.77+ — [install via rustup](https://rustup.rs)
@@ -34,7 +51,7 @@ A fast, native macOS clipboard manager that lives in your menu bar. Built with T
 ## Quick Start
 
 ```bash
-git clone gitea@10.0.30.169:ilia/maCopy.git
+git clone gitea@git.levkin.ca:ilia/maCopy.git
 cd maCopy
 npm install
 npm run tauri dev
@@ -46,8 +63,11 @@ The app will compile the Rust backend, start the Vite dev server, and launch the
 
 | Action | How |
 |---|---|
-| Open/close window | Click tray icon or press `Cmd+Shift+V` |
+| Open/close window | Click tray icon or press `` Ctrl+` `` (configurable in Settings) |
 | Paste an entry | Click it, or press `Enter` |
+| Paste plain (no formatting) | `⌥`/`Alt`+click, or right-click → Paste plain |
+| Copy without pasting | Right-click → Copy |
+| Transforms | Right-click → Transform (trim, case, JSON, …) |
 | Quick paste | `Cmd+1` through `Cmd+9` |
 | Search | Just start typing |
 | Select multiple | `Cmd+Click` or `Shift+Arrow` |
@@ -55,6 +75,8 @@ The app will compile the Rust backend, start the Vite dev server, and launch the
 | Delete | `Backspace` or `Delete` (on selected items) |
 | Pin/unpin | Right-click → Pin/Unpin |
 | Settings | Tray icon → Settings… |
+| Change hotkey | Settings → Global hotkey → press new shortcut |
+| Launch at login | Settings → Launch at login (see [docs/LAUNCH-AT-LOGIN.md](docs/LAUNCH-AT-LOGIN.md)) |
 | Dismiss | `Escape` or click outside |
 
 ## Development
@@ -99,8 +121,8 @@ maCopy/
 |---|---|
 | `npm run tauri dev` | Run in development mode with hot reload |
 | `npm run tauri build` | Build a release `.app` bundle |
-| `npm test` | Run frontend tests (Vitest, 47 tests) |
-| `npm run test:rust` | Run Rust backend tests (27 tests) |
+| `npm test` | Run frontend tests (Vitest, ~60 tests) |
+| `npm run test:rust` | Run Rust backend tests (~52 tests) |
 | `npm run test:all` | Run all tests (frontend + backend) |
 | `npm run lint` | TypeScript type-check |
 | `npm run check` | Lint + all tests |
@@ -121,21 +143,21 @@ maCopy/
 
 ## Architecture
 
-### Clipboard Polling
+### Clipboard monitoring
 
-A dedicated Rust thread polls the system clipboard every 500ms using the `arboard` crate. Each new clipboard value is hashed (SHA-256) and compared against the last known hash to avoid duplicates. Text, images (stored as base64 PNG data URIs), and file paths are all captured.
+A background Rust thread watches the macOS pasteboard **changeCount** and only reads the clipboard when it changes. Text, images (full PNG + thumbnail), and file paths are captured. List IPC returns truncated / redacted previews and image thumbnails — not multi‑MB blobs.
 
 ### Paste & Return
 
-When you select an entry, maCopy writes it to the system clipboard, hides its window, waits 250ms for macOS to refocus the previous app, then simulates `Cmd+V` via AppleScript. This requires Accessibility permission.
+When you select an entry, maCopy writes it to the system clipboard (text or image), hides its window, waits briefly for macOS to refocus the previous app, then simulates `Cmd+V` via AppleScript. This requires Accessibility permission. Optional transforms (plain, trim, JSON, …) run before the write.
 
 ### SQLite + FTS5
 
-The database uses a content-synced FTS5 virtual table with triggers that automatically keep the full-text index in sync with the `clipboard_entries` table. This enables instant prefix search as you type.
+The database uses a content-synced FTS5 virtual table with triggers that automatically keep the full-text index in sync with the `clipboard_entries` table. This enables instant prefix search as you type. Opened with `journal_mode=WAL` + `synchronous=NORMAL` so the UI can read while the background poller writes, without blocking on full fsyncs.
 
 ### Window Behavior
 
-The window uses `titleBarStyle: "overlay"` for native resize handles while keeping the frameless aesthetic. It's always-on-top and hides on blur. Position is determined by the user's setting (near cursor via CoreGraphics, center, or a screen corner).
+The window uses `titleBarStyle: "overlay"` for native resize handles while keeping the frameless aesthetic. It's always-on-top and hides on blur (with a short delay so clicks register). Position is determined by the user's setting (near cursor via CoreGraphics, center, or a screen corner).
 
 ## Data Storage
 
@@ -147,27 +169,12 @@ The SQLite database is stored at:
 
 ## Testing
 
-### Frontend (47 tests)
+See **[docs/TESTING.md](docs/TESTING.md)** for the full map.
 
 ```bash
-npm test
-```
-
-Tests cover App integration, SearchBar, ClipboardList (including multi-select), ContextMenu, and SettingsPanel. Tauri APIs are mocked in `src/test/setup.ts`.
-
-### Backend (27 tests)
-
-```bash
-npm run test:rust
-```
-
-Tests use in-memory SQLite databases and cover: CRUD operations, FTS5 search, auto-trim with pin preservation, settings persistence, SHA-256 hashing, and PNG encoding.
-
-### All tests
-
-```bash
-npm run test:all     # 74 total tests
-npm run check        # lint + all tests
+npm test           # ~60 frontend tests
+npm run test:rust  # ~52 Rust tests
+npm run check      # lint + all tests (~112)
 ```
 
 ## Building for Release
@@ -177,6 +184,13 @@ npm run tauri build
 ```
 
 The built `.app` bundle will be in `src-tauri/target/release/bundle/macos/`.
+
+Copy it to `/Applications`, then enable **Launch at login** in Settings — details in [docs/LAUNCH-AT-LOGIN.md](docs/LAUNCH-AT-LOGIN.md).
+
+## Roadmap & product readiness
+
+- Feature backlog: [ROADMAP.md](ROADMAP.md)
+- Professional shipping checklist: [docs/PRODUCT.md](docs/PRODUCT.md)
 
 ## License
 

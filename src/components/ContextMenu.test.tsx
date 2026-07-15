@@ -9,16 +9,26 @@ describe("ContextMenu", () => {
     y: 100,
     entry: makeEntry(),
     selectedCount: 1,
-    onCopy: vi.fn(),
+    onPaste: vi.fn(),
+    onCopyOnly: vi.fn(),
     onPin: vi.fn(),
     onDelete: vi.fn(),
   };
 
-  it("renders Paste, Pin, and Delete actions", () => {
+  it("renders Paste, Paste plain, Copy, Pin, and Delete actions", () => {
     render(<ContextMenu {...defaultProps} />);
     expect(screen.getByText("Paste")).toBeInTheDocument();
+    expect(screen.getByText("Paste plain")).toBeInTheDocument();
+    expect(screen.getByText("Copy")).toBeInTheDocument();
     expect(screen.getByText("Pin")).toBeInTheDocument();
     expect(screen.getByText("Delete")).toBeInTheDocument();
+  });
+
+  it("calls onCopyOnly when Copy is clicked", () => {
+    const onCopyOnly = vi.fn();
+    render(<ContextMenu {...defaultProps} onCopyOnly={onCopyOnly} />);
+    fireEvent.click(screen.getByText("Copy"));
+    expect(onCopyOnly).toHaveBeenCalledOnce();
   });
 
   it("shows Unpin for pinned entries", () => {
@@ -33,11 +43,25 @@ describe("ContextMenu", () => {
     expect(screen.getByText("Delete 3 items")).toBeInTheDocument();
   });
 
-  it("calls onCopy when Paste is clicked", () => {
-    const onCopy = vi.fn();
-    render(<ContextMenu {...defaultProps} onCopy={onCopy} />);
+  it("calls onPaste when Paste is clicked", () => {
+    const onPaste = vi.fn();
+    render(<ContextMenu {...defaultProps} onPaste={onPaste} />);
     fireEvent.click(screen.getByText("Paste"));
-    expect(onCopy).toHaveBeenCalledOnce();
+    expect(onPaste).toHaveBeenCalledWith("none");
+  });
+
+  it("calls onPaste(plain) for Paste plain", () => {
+    const onPaste = vi.fn();
+    render(<ContextMenu {...defaultProps} onPaste={onPaste} />);
+    fireEvent.click(screen.getByText("Paste plain"));
+    expect(onPaste).toHaveBeenCalledWith("plain");
+  });
+
+  it("calls onPaste with transform id", () => {
+    const onPaste = vi.fn();
+    render(<ContextMenu {...defaultProps} onPaste={onPaste} />);
+    fireEvent.click(screen.getByText("Pretty JSON"));
+    expect(onPaste).toHaveBeenCalledWith("json");
   });
 
   it("calls onPin when Pin is clicked", () => {
@@ -61,10 +85,10 @@ describe("ContextMenu", () => {
     expect(menu.style.top).toBe("150px");
   });
 
-  it("hides Pin button when multiple items are selected", () => {
+  it("hides Pin and transforms when multiple items are selected", () => {
     render(<ContextMenu {...defaultProps} selectedCount={3} />);
     expect(screen.queryByText("Pin")).not.toBeInTheDocument();
-    expect(screen.queryByText("Unpin")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pretty JSON")).not.toBeInTheDocument();
   });
 
   it("stops click propagation", () => {

@@ -1,6 +1,8 @@
 mod clipboard;
 mod commands;
 mod db;
+mod image_util;
+mod redact;
 
 use commands::{DbState, LastHashState, PausedState};
 use db::Database;
@@ -13,6 +15,107 @@ use tauri::{
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+/// Parse a hotkey string like "cmd+`" or "ctrl+shift+v" into a Shortcut.
+/// Requires at least one modifier and exactly one key.
+pub fn parse_hotkey(s: &str) -> Option<Shortcut> {
+    let mut mods = Modifiers::empty();
+    let mut code: Option<Code> = None;
+
+    for part in s.split('+').map(|p| p.trim().to_lowercase()) {
+        match part.as_str() {
+            "cmd" | "command" | "super" | "meta" => mods |= Modifiers::SUPER,
+            "shift" => mods |= Modifiers::SHIFT,
+            "ctrl" | "control" => mods |= Modifiers::CONTROL,
+            "alt" | "option" | "opt" => mods |= Modifiers::ALT,
+            key => {
+                if code.is_some() {
+                    return None;
+                }
+                code = Some(parse_key(key)?);
+            }
+        }
+    }
+
+    if mods.is_empty() {
+        return None;
+    }
+    Some(Shortcut::new(Some(mods), code?))
+}
+
+fn parse_key(k: &str) -> Option<Code> {
+    let code = match k {
+        "`" | "~" | "backquote" | "grave" => Code::Backquote,
+        "space" => Code::Space,
+        "enter" | "return" => Code::Enter,
+        "tab" => Code::Tab,
+        "escape" | "esc" => Code::Escape,
+        "up" => Code::ArrowUp,
+        "down" => Code::ArrowDown,
+        "left" => Code::ArrowLeft,
+        "right" => Code::ArrowRight,
+        "-" | "minus" => Code::Minus,
+        "=" | "equal" => Code::Equal,
+        "," | "comma" => Code::Comma,
+        "." | "period" => Code::Period,
+        "/" | "slash" => Code::Slash,
+        ";" | "semicolon" => Code::Semicolon,
+        "'" | "quote" => Code::Quote,
+        "[" => Code::BracketLeft,
+        "]" => Code::BracketRight,
+        "\\" | "backslash" => Code::Backslash,
+        "f1" => Code::F1,
+        "f2" => Code::F2,
+        "f3" => Code::F3,
+        "f4" => Code::F4,
+        "f5" => Code::F5,
+        "f6" => Code::F6,
+        "f7" => Code::F7,
+        "f8" => Code::F8,
+        "f9" => Code::F9,
+        "f10" => Code::F10,
+        "f11" => Code::F11,
+        "f12" => Code::F12,
+        "a" => Code::KeyA,
+        "b" => Code::KeyB,
+        "c" => Code::KeyC,
+        "d" => Code::KeyD,
+        "e" => Code::KeyE,
+        "f" => Code::KeyF,
+        "g" => Code::KeyG,
+        "h" => Code::KeyH,
+        "i" => Code::KeyI,
+        "j" => Code::KeyJ,
+        "k" => Code::KeyK,
+        "l" => Code::KeyL,
+        "m" => Code::KeyM,
+        "n" => Code::KeyN,
+        "o" => Code::KeyO,
+        "p" => Code::KeyP,
+        "q" => Code::KeyQ,
+        "r" => Code::KeyR,
+        "s" => Code::KeyS,
+        "t" => Code::KeyT,
+        "u" => Code::KeyU,
+        "v" => Code::KeyV,
+        "w" => Code::KeyW,
+        "x" => Code::KeyX,
+        "y" => Code::KeyY,
+        "z" => Code::KeyZ,
+        "0" => Code::Digit0,
+        "1" => Code::Digit1,
+        "2" => Code::Digit2,
+        "3" => Code::Digit3,
+        "4" => Code::Digit4,
+        "5" => Code::Digit5,
+        "6" => Code::Digit6,
+        "7" => Code::Digit7,
+        "8" => Code::Digit8,
+        "9" => Code::Digit9,
+        _ => return None,
+    };
+    Some(code)
+}
 
 /// Get the global mouse position using CoreGraphics.
 /// Returns logical (x, y) in screen coordinates with origin at top-left.
@@ -139,15 +242,10 @@ pub fn run() {
         ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, shortcut, event| {
+                // Only the toggle hotkey is ever registered, so any press toggles.
+                .with_handler(|app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        let expected = Shortcut::new(
-                            Some(Modifiers::SUPER | Modifiers::SHIFT),
-                            Code::KeyV,
-                        );
-                        if shortcut == &expected {
-                            toggle_window(app);
-                        }
+                        toggle_window(app);
                     }
                 })
                 .build(),
@@ -158,6 +256,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_entries,
             commands::search_entries,
+            commands::get_entry,
+            commands::latest_entry_id,
             commands::delete_entry,
             commands::toggle_pin,
             commands::clear_all,
@@ -167,13 +267,20 @@ pub fn run() {
             commands::set_paused,
             commands::save_window_size,
             commands::paste_and_refocus,
+            commands::copy_to_clipboard,
+            commands::set_hotkey,
         ])
         .setup(move |app| {
-            let shortcut = Shortcut::new(
-                Some(Modifiers::SUPER | Modifiers::SHIFT),
-                Code::KeyV,
-            );
-            app.global_shortcut().register(shortcut)?;
+            let hotkey_str = db
+                .get_settings()
+                .map(|s| s.hotkey)
+                .unwrap_or_else(|_| db::DEFAULT_HOTKEY.to_string());
+            let shortcut = parse_hotkey(&hotkey_str)
+                .or_else(|| parse_hotkey(db::DEFAULT_HOTKEY))
+                .expect("default hotkey must parse");
+            if let Err(e) = app.global_shortcut().register(shortcut) {
+                log::error!("Failed to register hotkey '{}': {}", hotkey_str, e);
+            }
 
             let show_i = MenuItem::with_id(app, "show", "Show maCopy", true, None::<&str>)?;
             let pause_i =
@@ -223,16 +330,97 @@ pub fn run() {
                 let w = window.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::Focused(false) = event {
-                        let _ = w.hide();
+                        // Delay hide so left-clicks inside the list finish before
+                        // macOS/webview focus churn can cancel them.
+                        let w2 = w.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(180));
+                            if !w2.is_focused().unwrap_or(false) {
+                                let _ = w2.hide();
+                            }
+                        });
                     }
                 });
             }
 
-            let last_hash = clipboard::start_polling(db_for_polling, paused_for_polling);
+            // Best-effort: restore thumbs for older image rows.
+            let n = db.backfill_thumbnails(80);
+            if n > 0 {
+                log::info!("Backfilled {} image thumbnails", n);
+            }
+
+            let last_hash = clipboard::start_polling(
+                app.handle().clone(),
+                db_for_polling,
+                paused_for_polling,
+            );
             app.manage(LastHashState(last_hash));
 
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_default_hotkey() {
+        let sc = parse_hotkey("ctrl+`").unwrap();
+        assert_eq!(sc, Shortcut::new(Some(Modifiers::CONTROL), Code::Backquote));
+    }
+
+    #[test]
+    fn parse_legacy_cmd_backtick() {
+        let sc = parse_hotkey("cmd+`").unwrap();
+        assert_eq!(sc, Shortcut::new(Some(Modifiers::SUPER), Code::Backquote));
+    }
+
+    #[test]
+    fn parse_tilde_alias() {
+        assert_eq!(parse_hotkey("cmd+~"), parse_hotkey("command+`"));
+    }
+
+    #[test]
+    fn parse_multi_modifier() {
+        let sc = parse_hotkey("cmd+shift+v").unwrap();
+        assert_eq!(
+            sc,
+            Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyV)
+        );
+    }
+
+    #[test]
+    fn parse_ctrl_alt_names() {
+        let sc = parse_hotkey("ctrl+option+space").unwrap();
+        assert_eq!(
+            sc,
+            Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space)
+        );
+    }
+
+    #[test]
+    fn parse_is_case_insensitive() {
+        assert_eq!(parse_hotkey("CMD+Shift+V"), parse_hotkey("cmd+shift+v"));
+    }
+
+    #[test]
+    fn parse_rejects_no_modifier() {
+        assert!(parse_hotkey("v").is_none());
+        assert!(parse_hotkey("`").is_none());
+    }
+
+    #[test]
+    fn parse_rejects_no_key() {
+        assert!(parse_hotkey("cmd+shift").is_none());
+    }
+
+    #[test]
+    fn parse_rejects_garbage() {
+        assert!(parse_hotkey("").is_none());
+        assert!(parse_hotkey("cmd+banana").is_none());
+        assert!(parse_hotkey("cmd+v+x").is_none());
+    }
 }

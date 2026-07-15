@@ -42,13 +42,21 @@ describe("ClipboardList", () => {
     expect(screen.getByText("PIN")).toBeInTheDocument();
   });
 
-  it("calls onSelect when entry is clicked without modifiers", () => {
+  it("calls onSelect when entry is mouse-downed without modifiers", () => {
     const onSelect = vi.fn();
     const entries = [makeEntry({ content: "Click me" })];
     render(<ClipboardList {...defaultProps} entries={entries} onSelect={onSelect} />);
 
-    fireEvent.click(screen.getByText("Click me"));
-    expect(onSelect).toHaveBeenCalledWith(entries[0]);
+    fireEvent.mouseDown(screen.getByText("Click me"));
+    expect(onSelect).toHaveBeenCalledWith(entries[0], { plain: false });
+  });
+
+  it("requests plain paste when Alt is held", () => {
+    const onSelect = vi.fn();
+    const entries = [makeEntry({ content: "Rich stuff" })];
+    render(<ClipboardList {...defaultProps} entries={entries} onSelect={onSelect} />);
+    fireEvent.mouseDown(screen.getByText("Rich stuff"), { altKey: true, button: 0 });
+    expect(onSelect).toHaveBeenCalledWith(entries[0], { plain: true });
   });
 
   it("calls onContextMenu on right-click", () => {
@@ -87,7 +95,7 @@ describe("ClipboardList", () => {
     expect(screen.getByText("⌘3")).toBeInTheDocument();
   });
 
-  it("renders image entries when showImages is true", () => {
+  it("renders image entries when showImages is true and content is a data URI", () => {
     const entries = [
       makeEntry({ content: "data:image/png;base64,abc", content_type: "image" }),
     ];
@@ -97,13 +105,22 @@ describe("ClipboardList", () => {
     expect(img).toHaveAttribute("src", "data:image/png;base64,abc");
   });
 
-  it("renders image entries as text when showImages is false", () => {
+  it("renders image stub when blob was omitted from list payload", () => {
+    const entries = [
+      makeEntry({ content: "", content_type: "image", truncated: true }),
+    ];
+    render(<ClipboardList {...defaultProps} entries={entries} showImages={true} />);
+    expect(screen.queryByAltText("Clipboard image")).not.toBeInTheDocument();
+    expect(screen.getByText("Image")).toBeInTheDocument();
+  });
+
+  it("renders image stub when showImages is false", () => {
     const entries = [
       makeEntry({ content: "data:image/png;base64,abc", content_type: "image" }),
     ];
     render(<ClipboardList {...defaultProps} entries={entries} showImages={false} />);
     expect(screen.queryByAltText("Clipboard image")).not.toBeInTheDocument();
-    expect(screen.getByText("data:image/png;base64,abc")).toBeInTheDocument();
+    expect(screen.getByText("Image")).toBeInTheDocument();
   });
 
   it("highlights selected entries", () => {
@@ -122,7 +139,7 @@ describe("ClipboardList", () => {
     render(
       <ClipboardList {...defaultProps} entries={entries} onCtrlClick={onCtrlClick} />
     );
-    fireEvent.click(screen.getByText("Ctrl item"), { metaKey: true });
+    fireEvent.mouseDown(screen.getByText("Ctrl item"), { metaKey: true, button: 0 });
     expect(onCtrlClick).toHaveBeenCalledWith(0);
   });
 
@@ -132,7 +149,7 @@ describe("ClipboardList", () => {
     render(
       <ClipboardList {...defaultProps} entries={entries} onShiftClick={onShiftClick} />
     );
-    fireEvent.click(screen.getByText("Shift item"), { shiftKey: true });
+    fireEvent.mouseDown(screen.getByText("Shift item"), { shiftKey: true, button: 0 });
     expect(onShiftClick).toHaveBeenCalledWith(0);
   });
 
@@ -151,6 +168,18 @@ describe("ClipboardList", () => {
     );
     render(<ClipboardList {...defaultProps} entries={entries} />);
     expect(screen.getByText("TXT")).toBeInTheDocument();
+  });
+
+  it("shows a color swatch for a hex color entry", () => {
+    const entries = [makeEntry({ content: "#3366ff" })];
+    const { container } = render(<ClipboardList {...defaultProps} entries={entries} />);
+    expect(container.querySelector(".rounded-full")).toBeTruthy();
+  });
+
+  it("does not show a color swatch for ordinary text", () => {
+    const entries = [makeEntry({ content: "Just some notes" })];
+    const { container } = render(<ClipboardList {...defaultProps} entries={entries} />);
+    expect(container.querySelector(".rounded-full")).toBeFalsy();
   });
 
   it("shows IMG badge for image entries", () => {
