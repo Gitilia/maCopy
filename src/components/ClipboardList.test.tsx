@@ -143,6 +143,23 @@ describe("ClipboardList", () => {
     expect(onCtrlClick).toHaveBeenCalledWith(0);
   });
 
+  it("does not multi-select on Control+Click (macOS context-menu gesture)", () => {
+    const onCtrlClick = vi.fn();
+    const onSelect = vi.fn();
+    const entries = [makeEntry({ content: "Control item" })];
+    render(
+      <ClipboardList
+        {...defaultProps}
+        entries={entries}
+        onCtrlClick={onCtrlClick}
+        onSelect={onSelect}
+      />
+    );
+    fireEvent.mouseDown(screen.getByText("Control item"), { ctrlKey: true, button: 0 });
+    expect(onCtrlClick).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("calls onShiftClick when Shift+Click is used", () => {
     const onShiftClick = vi.fn();
     const entries = [makeEntry({ content: "Shift item" })];

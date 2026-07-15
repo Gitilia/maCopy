@@ -140,7 +140,13 @@ const Row = memo(function Row({
       onMouseDown={(e) => {
         // Use mousedown so paste wins the race against window blur/hide.
         if (e.button !== 0) return;
-        if (e.metaKey || e.ctrlKey) {
+        // Control+click is the macOS context-menu gesture — do not multi-select
+        // (Cmd+Click) or paste; let onContextMenu open the menu.
+        if (e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          return;
+        }
+        if (e.metaKey) {
           e.preventDefault();
           onCtrlClick(i);
           return;

@@ -315,11 +315,24 @@ export default function App() {
     pasteSingle, pasteEntries, handleDelete, selectOnly, selectRange,
   ]);
 
+  // Close the menu on outside pointerdown. Defer listener attachment so the
+  // opening gesture (esp. macOS Control+click, which also fires a click) does
+  // not immediately dismiss the menu before Pin/Delete can be used.
   useEffect(() => {
-    const close = () => setContextMenu(null);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, []);
+    if (!contextMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest("[data-context-menu]")) return;
+      setContextMenu(null);
+    };
+    const timer = window.setTimeout(() => {
+      document.addEventListener("pointerdown", onPointerDown, true);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [contextMenu]);
 
   const selectedCount = selectedIds.size;
 

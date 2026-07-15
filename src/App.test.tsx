@@ -114,7 +114,7 @@ describe("App", () => {
     });
 
     fireEvent.contextMenu(screen.getByText("Copy me"));
-    fireEvent.click(await screen.findByText("Copy"));
+    fireEvent.mouseDown(await screen.findByText("Copy"));
 
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("copy_to_clipboard", {
@@ -123,6 +123,74 @@ describe("App", () => {
       });
     });
     expect(mockInvoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
+  });
+
+  it("invokes toggle_pin from the Pin context menu action", async () => {
+    const entries = [makeEntry({ content: "Pin me", pinned: false })];
+    mockTauriCommands(entries);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Pin me")).toBeInTheDocument();
+    });
+
+    fireEvent.contextMenu(screen.getByText("Pin me"));
+    // Simulate the trailing click from a Control+click open — must not kill the menu.
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    fireEvent.click(document.body);
+
+    expect(screen.getByText("Pin")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByText("Pin"));
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("toggle_pin", { id: entries[0].id });
+    });
+  });
+
+  it("invokes delete_entry from the Delete context menu action", async () => {
+    const entries = [makeEntry({ content: "Trash me" })];
+    mockTauriCommands(entries);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Trash me")).toBeInTheDocument();
+    });
+
+    fireEvent.contextMenu(screen.getByText("Trash me"));
+    fireEvent.mouseDown(await screen.findByText("Delete"));
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("delete_entry", { id: entries[0].id });
+    });
+  });
+
+  it("keeps the context menu open through the Control+click trailing click", async () => {
+    const entries = [makeEntry({ content: "Stay open" })];
+    mockTauriCommands(entries);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Stay open")).toBeInTheDocument();
+    });
+
+    fireEvent.contextMenu(screen.getByText("Stay open"));
+    expect(screen.getByText("Delete")).toBeInTheDocument();
+
+    // Same-gesture primary click that used to dismiss via window click listener
+    fireEvent.click(screen.getByText("Stay open"));
+    expect(screen.getByText("Delete")).toBeInTheDocument();
+
+    // Outside press after the deferred listener attaches should close
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByText("Delete")).not.toBeInTheDocument();
   });
 
   it("shows empty state text when there are no entries", async () => {

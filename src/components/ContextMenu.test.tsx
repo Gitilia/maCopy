@@ -24,10 +24,10 @@ describe("ContextMenu", () => {
     expect(screen.getByText("Delete")).toBeInTheDocument();
   });
 
-  it("calls onCopyOnly when Copy is clicked", () => {
+  it("calls onCopyOnly when Copy is pressed", () => {
     const onCopyOnly = vi.fn();
     render(<ContextMenu {...defaultProps} onCopyOnly={onCopyOnly} />);
-    fireEvent.click(screen.getByText("Copy"));
+    fireEvent.mouseDown(screen.getByText("Copy"));
     expect(onCopyOnly).toHaveBeenCalledOnce();
   });
 
@@ -43,41 +43,40 @@ describe("ContextMenu", () => {
     expect(screen.getByText("Delete 3 items")).toBeInTheDocument();
   });
 
-  it("calls onPaste when Paste is clicked", () => {
+  it("calls onPaste when Paste is pressed", () => {
     const onPaste = vi.fn();
     render(<ContextMenu {...defaultProps} onPaste={onPaste} />);
-    fireEvent.click(screen.getByText("Paste"));
+    fireEvent.mouseDown(screen.getByText("Paste"));
     expect(onPaste).toHaveBeenCalledWith("none");
   });
 
   it("calls onPaste(plain) for Paste plain", () => {
     const onPaste = vi.fn();
     render(<ContextMenu {...defaultProps} onPaste={onPaste} />);
-    fireEvent.click(screen.getByText("Paste plain"));
+    fireEvent.mouseDown(screen.getByText("Paste plain"));
     expect(onPaste).toHaveBeenCalledWith("plain");
   });
 
   it("calls onPaste with transform id", () => {
     const onPaste = vi.fn();
     render(<ContextMenu {...defaultProps} onPaste={onPaste} />);
-    fireEvent.click(screen.getByText("Pretty JSON"));
+    fireEvent.mouseDown(screen.getByText("Pretty JSON"));
     expect(onPaste).toHaveBeenCalledWith("json");
   });
 
-  it("calls onPin when Pin is clicked", () => {
+  it("calls onPin when Pin is pressed", () => {
     const onPin = vi.fn();
     render(<ContextMenu {...defaultProps} onPin={onPin} />);
-    fireEvent.click(screen.getByText("Pin"));
+    fireEvent.mouseDown(screen.getByText("Pin"));
     expect(onPin).toHaveBeenCalledOnce();
   });
 
-  it("calls onDelete when Delete is clicked", () => {
+  it("calls onDelete when Delete is pressed", () => {
     const onDelete = vi.fn();
     render(<ContextMenu {...defaultProps} onDelete={onDelete} />);
-    fireEvent.click(screen.getByText("Delete"));
+    fireEvent.mouseDown(screen.getByText("Delete"));
     expect(onDelete).toHaveBeenCalledOnce();
   });
-
   it("is positioned at the given coordinates", () => {
     const { container } = render(<ContextMenu {...defaultProps} x={200} y={150} />);
     const menu = container.firstChild as HTMLElement;
