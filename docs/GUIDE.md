@@ -82,8 +82,10 @@ saved history entry is never modified.
 |---|---|
 | Multi-select | `Cmd+Click` to toggle one, `Shift+Click`/`Shift+Arrow` for a range, `Cmd+A` for all |
 | Paste multiple selected items (joined with newlines) | `Enter` |
-| Delete | `Backspace`/`Delete` with items selected |
+| Delete | `Backspace`/`Delete` with items selected, or right-click → **Delete** |
 | Pin (keep forever, always on top) | Right-click → **Pin** / **Unpin** |
+
+On macOS, **Control+click** opens the context menu (same as right-click). Use **Cmd+Click** for multi-select — Control+click is not multi-select.
 | Search | Just start typing — instant full-text search |
 
 ### What you'll see in the list

@@ -29,6 +29,10 @@ If the toggle fails:
 
 1. System Settings → General → Login Items → **+** → choose `maCopy.app`
 2. Or: right-click maCopy in the Dock (while open) → Options → **Open at Login**
+3. Or install a LaunchAgent (also restarts after crash/`kill`, but not after a normal Quit):
+
+   `~/Library/LaunchAgents/macopy.plist` → `/Applications/maCopy.app/Contents/MacOS/macopy`  
+   with `RunAtLoad` + `KeepAlive` (`SuccessfulExit` = false).
 
 ## Requirements for it to stick
 
