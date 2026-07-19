@@ -105,6 +105,22 @@ describe("ClipboardList", () => {
     expect(img).toHaveAttribute("src", "data:image/png;base64,abc");
   });
 
+  it("renders thumbnail data URI for truncated oversized-image list rows", () => {
+    // Backend list preview swaps full PNG for thumbnail; truncated stays true.
+    const entries = [
+      makeEntry({
+        content: "data:image/png;base64,thumbpreview",
+        content_type: "image",
+        truncated: true,
+      }),
+    ];
+    render(<ClipboardList {...defaultProps} entries={entries} showImages={true} />);
+    expect(screen.getByAltText("Clipboard image")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,thumbpreview"
+    );
+  });
+
   it("renders image stub when blob was omitted from list payload", () => {
     const entries = [
       makeEntry({ content: "", content_type: "image", truncated: true }),
