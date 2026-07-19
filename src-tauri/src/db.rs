@@ -755,6 +755,38 @@ mod tests {
     }
 
     #[test]
+    fn list_shows_thumb_for_stub_image_entry() {
+        // Oversized-PNG path stores "[image WxH]" + thumbnail — list must still
+        // expose a data URI so the UI can render a preview.
+        let db = test_db();
+        let thumb = "data:image/png;base64,stubthumb";
+        db.insert_entry("[image 2800x1600]", "image", "hstub", Some(thumb))
+            .unwrap();
+
+        let entries = db.get_entries(10).unwrap();
+        assert_eq!(entries[0].content, thumb);
+        assert!(entries[0].truncated);
+        assert_eq!(entries[0].content_type, "image");
+    }
+
+    #[test]
+    fn search_entries_excludes_images() {
+        let db = test_db();
+        db.insert_entry("findme text", "text", "ht1", None).unwrap();
+        db.insert_entry(
+            "data:image/png;base64,findme",
+            "image",
+            "hi1",
+            Some("data:image/png;base64,thumb"),
+        )
+        .unwrap();
+
+        let hits = db.search_entries("findme", 50).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].content_type, "text");
+    }
+
+    #[test]
     fn list_entries_truncate_long_text() {
         let db = test_db();
         let long = "x".repeat(PREVIEW_MAX_CHARS + 50);

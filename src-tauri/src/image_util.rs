@@ -90,6 +90,27 @@ pub fn make_thumbnail_data_uri(width: u32, height: u32, rgba: &[u8]) -> Result<S
     rgba_to_data_uri(tw, th, &thumb)
 }
 
+/// Shrink RGBA so `width * height * 4 <= max_bytes`, preserving aspect ratio.
+/// Returns the original buffer unchanged when already under the limit.
+pub fn fit_rgba_under_bytes(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_bytes: usize,
+) -> (u32, u32, Vec<u8>) {
+    let need = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if need == 0 || need <= max_bytes {
+        return (width.max(1), height.max(1), rgba.to_vec());
+    }
+    let max_pixels = (max_bytes / 4).max(1) as f64;
+    let pixels = (width as f64) * (height as f64);
+    let scale = (max_pixels / pixels).sqrt();
+    let max_edge = ((width.max(height) as f64) * scale).floor().max(1.0) as u32;
+    downscale_rgba(width, height, rgba, max_edge)
+}
+
 pub fn data_uri_to_rgba(data_uri: &str) -> Result<(u32, u32, Vec<u8>), String> {
     let b64 = data_uri
         .split_once(',')
@@ -138,5 +159,47 @@ mod tests {
         let rgba = vec![10u8; 50 * 50 * 4];
         let uri = make_thumbnail_data_uri(50, 50, &rgba).unwrap();
         assert!(uri.starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn fit_rgba_leaves_small_images_alone() {
+        let rgba = vec![1u8; 10 * 10 * 4];
+        let (w, h, out) = fit_rgba_under_bytes(10, 10, &rgba, 16 * 1024 * 1024);
+        assert_eq!((w, h), (10, 10));
+        assert_eq!(out.len(), rgba.len());
+    }
+
+    #[test]
+    fn fit_rgba_shrinks_oversized_buffer() {
+        let w = 2500u32;
+        let h = 1700u32;
+        let rgba = vec![40u8; (w * h * 4) as usize];
+        let max = 16 * 1024 * 1024;
+        assert!(rgba.len() > max);
+        let (tw, th, out) = fit_rgba_under_bytes(w, h, &rgba, max);
+        assert!(out.len() <= max);
+        assert!(tw < w || th < h);
+        assert_eq!(out.len(), (tw * th * 4) as usize);
+    }
+
+    #[test]
+    fn fit_rgba_uses_production_max_image_bytes_cap() {
+        // Lock the constant the clipboard poller uses — if someone raises the
+        // skip threshold again without downscale, this fixture still exceeds it.
+        let max = crate::clipboard::MAX_IMAGE_BYTES;
+        let w = 3024u32;
+        let h = 1964u32;
+        let rgba = vec![0u8; (w * h * 4) as usize];
+        assert!(rgba.len() > max);
+        let (tw, th, out) = fit_rgba_under_bytes(w, h, &rgba, max);
+        assert!(out.len() <= max);
+        assert!(tw > 0 && th > 0);
+    }
+
+    #[test]
+    fn downscale_handles_zero_dimensions() {
+        let (w, h, out) = downscale_rgba(0, 0, &[], 96);
+        assert!(w >= 1 && h >= 1);
+        assert_eq!(out.len(), 4); // single transparent pixel path
     }
 }
