@@ -84,9 +84,9 @@ saved history entry is never modified.
 | Paste multiple selected items (joined with newlines) | `Enter` |
 | Delete | `Backspace`/`Delete` with items selected, or right-click → **Delete** |
 | Pin (keep forever, always on top) | Right-click → **Pin** / **Unpin** |
+| Search | Just start typing — instant full-text search (paths like `/idobkin` and `github.com` work) |
 
 On macOS, **Control+click** opens the context menu (same as right-click). Use **Cmd+Click** for multi-select — Control+click is not multi-select.
-| Search | Just start typing — instant full-text search |
 
 ### What you'll see in the list
 
