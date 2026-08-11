@@ -202,6 +202,91 @@ describe("App", () => {
     });
   });
 
+  it("invokes search_entries with the typed query after debounce", async () => {
+    const all = [
+      makeEntry({ content: "user /idobkin on github" }),
+      makeEntry({ content: "Synonyms" }),
+    ];
+    const hits = [all[0]];
+
+    mockInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      switch (cmd) {
+        case "get_entries":
+          return all;
+        case "search_entries":
+          expect(args?.query).toBe("/idobkin");
+          return hits;
+        case "get_settings":
+          return makeSettings();
+        case "latest_entry_id":
+          return all[0]?.id ?? null;
+        default:
+          return undefined;
+      }
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Synonyms")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("Search…"), {
+      target: { value: "/idobkin" },
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("search_entries", {
+        query: "/idobkin",
+        limit: 150,
+      });
+      expect(screen.getByText("user /idobkin on github")).toBeInTheDocument();
+      expect(screen.queryByText("Synonyms")).not.toBeInTheDocument();
+    });
+  });
+
+  it("clears the list when search_entries fails instead of keeping stale results", async () => {
+    const all = [makeEntry({ content: "Synonyms" }), makeEntry({ content: "Magnet Math" })];
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case "get_entries":
+          return all;
+        case "search_entries":
+          throw new Error("fts5: syntax error near \"/\"");
+        case "get_settings":
+          return makeSettings();
+        case "latest_entry_id":
+          return all[0]?.id ?? null;
+        default:
+          return undefined;
+      }
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Synonyms")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("Search…"), {
+      target: { value: "/broken" },
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("No clipboard history")).toBeInTheDocument();
+      expect(screen.queryByText("Synonyms")).not.toBeInTheDocument();
+    });
+  });
+
   it("shows settings panel when settings are opened", async () => {
     mockTauriCommands();
     render(<App />);

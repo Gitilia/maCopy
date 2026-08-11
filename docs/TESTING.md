@@ -16,13 +16,13 @@ maCopy has an automated suite. There is no separate “live” Storybook/UI docs
 | `npm run lint` | TypeScript `tsc --noEmit` |
 | `npm run check` | Lint + all tests (CI-style gate) |
 
-Current counts (approx.): **~60 frontend** + **~65 Rust** unit tests.
+Current counts (approx.): **~72 frontend** + **~67 Rust** unit tests.
 
 ## What is covered
 
 ### Frontend (`src/**/*.test.tsx`, `transforms.test.ts`)
 
-- App: load entries, paste invoke, delete via keyboard
+- App: load entries, paste invoke, delete via keyboard, **search invoke + clear on search failure**
 - ClipboardList: selection, multi-select modifiers, image stubs/thumbs (including truncated thumb previews), Alt=plain paste
 - ContextMenu: Paste / Paste plain / transforms / Pin / Delete
 - SettingsPanel: toggles, history limit, hotkey recorder, **Launch at login → autostart enable**
@@ -33,9 +33,9 @@ Tauri APIs are mocked in `src/test/setup.ts` (invoke, window, events, clipboard,
 
 ### Backend (`src-tauri/src/**` `#[cfg(test)]`)
 
-- SQLite CRUD, FTS5, trim + pin preservation, settings
+- SQLite CRUD, FTS5 (incl. `/path` / `github.com` punctuation), trim + pin preservation, settings
 - List previews: truncate text, omit image blobs, return thumbnails (including stub `[image WxH]` rows)
-- Search excludes image rows (text-only FTS)
+- Search excludes image rows (text-only FTS); App clears the list if search IPC fails
 - Sensitive redaction (card / password / banking) while `get_entry` stays full
 - Hotkey parser (`cmd+\`` etc.)
 - Image thumbnail / PNG helpers + `fit_rgba_under_bytes` against production `MAX_IMAGE_BYTES`

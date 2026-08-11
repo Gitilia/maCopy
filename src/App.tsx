@@ -49,6 +49,11 @@ export default function App() {
       setEntries(data);
     } catch (e) {
       console.error("Failed to load entries:", e);
+      // Don't leave a stale unfiltered list when search fails (e.g. bad FTS query).
+      if (queryRef.current.trim()) {
+        fingerprintRef.current = "";
+        setEntries([]);
+      }
     }
   }, []);
 

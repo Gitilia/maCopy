@@ -3,6 +3,14 @@
 All notable changes to maCopy. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- Search queries with path punctuation (`/idobkin`, `github.com`, …) no
+  longer hit FTS5 syntax errors and leave the picker stuck on the full
+  unfiltered history — tokens are sanitized before `MATCH`
+- When search IPC fails, the list clears instead of showing stale results
+
 ## [0.2.0] — 2026-07-14
 
 ### Added
