@@ -41,7 +41,7 @@ Checklist beyond “it works on my machine.” Items marked done are already in-
 | Area | Idea |
 |---|---|
 | Updates | Sparkle or Tauri updater + signed feeds |
-| Branding | Final icon, dmg background, website one-pager |
+| Branding | dmg background, website one-pager (tray + app icon: clipboard + ∞) |
 | Privacy | Short privacy policy (local-only DB; no telemetry) |
 | Support | Issue templates, FAQ (hotkey conflict with cycle-windows) |
 | Onboarding | Empty-state tips; `` Ctrl+` `` callout |

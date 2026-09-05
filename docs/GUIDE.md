@@ -21,8 +21,9 @@ Current version: see [CHANGELOG.md](../CHANGELOG.md). Feature backlog:
 3. macOS will prompt for **Accessibility** permission the first time you
    try to paste — this is required for auto-paste (`Cmd+V` simulation).
    System Settings → Privacy & Security → Accessibility → enable maCopy.
-4. Look for the maCopy icon in the menu bar (top-right). No Dock icon —
-   that's expected, it's a menu-bar-only app.
+4. Look for the maCopy icon in the menu bar (top-right) — a clipboard
+   with an infinity mark. No Dock icon — that's expected, it's a
+   menu-bar-only app.
 
 ### Option B — build it yourself
 
@@ -42,9 +43,10 @@ login** to stick across rebuilds (see step 4 below).
 
 ### First-run checklist
 
-- [ ] App icon visible in the menu bar
+- [ ] App icon visible in the menu bar (clipboard + ∞)
 - [ ] Accessibility permission granted (Settings → Privacy & Security → Accessibility)
 - [ ] Global hotkey `` Ctrl+` `` opens/closes the picker
+- [ ] Gear next to Search opens the Settings panel
 - [ ] (Optional) Settings → **Launch at login** turned on
 
 ---
@@ -103,7 +105,9 @@ On macOS, **Control+click** opens the context menu (same as right-click). Use **
 
 ### Settings panel
 
-Menu bar icon → **Settings…**
+Gear button next to Search in the picker, or menu-bar icon → **Settings…**
+(Control-click on the tray icon opens the picker, not Settings — use
+two-finger / right-click, or the gear.)
 
 | Setting | What it does |
 |---|---|

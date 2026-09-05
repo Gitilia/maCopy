@@ -5,6 +5,16 @@ All notable changes to maCopy. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- Menu-bar glyph is a clipboard with an infinity mark (template image so
+  macOS tints it). Replaces the dark app icon that collapsed into a grey pill.
+
+### Added
+- Settings gear next to Search in the picker (tray right-click is easy to miss)
+
+### Fixed
+- Tray click no longer opens on mouse-down and closes on mouse-up.
+
 ### Fixed
 - Search queries with path punctuation (`/idobkin`, `github.com`, …) no
   longer hit FTS5 syntax errors and leave the picker stuck on the full

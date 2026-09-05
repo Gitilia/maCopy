@@ -11,7 +11,8 @@ maCopy can register itself as a macOS **Login Item** so it starts when you log i
    open src-tauri/target/release/bundle/macos/maCopy.app
    ```
 
-2. Menu bar tray → **Settings…** → turn on **Launch at login**.
+2. Open Settings (gear next to Search in the picker, or tray menu →
+   **Settings…**) → turn on **Launch at login**.
 
 3. Confirm in System Settings → **General** → **Login Items & Extensions** → maCopy is listed.
 

@@ -13,6 +13,7 @@
     "test:ui": "vitest --ui --open --watch",
     "test:headed": "vitest --config vitest.browser.config.ts --watch=false --browser.headless=false",
     "test:visual": "node scripts/visual-walkthrough.mjs",
+    "icons": "node scripts/render-icons.mjs",
     "test:rust": "cd src-tauri && cargo test",
     "test:all": "npm run test && npm run test:rust",
     "lint": "tsc --noEmit",
