@@ -10,7 +10,7 @@ macOS clipboard manager in the menu bar. Built with Tauri 2, React, TypeScript, 
 
 | Area | Behavior |
 |------|----------|
-| Menu bar | No dock icon; lives in the tray |
+| Menu bar | No dock icon; tray glyph is a clipboard with ∞ |
 | Global hotkey | `` Ctrl+` `` opens the window (does not steal macOS Cmd+` window-cycle); configurable in Settings |
 | Clipboard monitoring | Watches pasteboard changeCount; captures text, images, and file paths |
 | List performance | Truncated previews in list API; image blobs stay in SQLite until paste |

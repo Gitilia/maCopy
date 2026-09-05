@@ -26,7 +26,7 @@ Current counts (approx.): **~72 frontend** + **~67 Rust** unit tests.
 - ClipboardList: selection, multi-select modifiers, image stubs/thumbs (including truncated thumb previews), Alt=plain paste
 - ContextMenu: Paste / Paste plain / transforms / Pin / Delete
 - SettingsPanel: toggles, history limit, hotkey recorder, **Launch at login → autostart enable**
-- SearchBar basics
+- SearchBar basics + Settings gear
 - Transforms: plain text strip, JSON pretty, collapse / oneline
 
 Tauri APIs are mocked in `src/test/setup.ts` (invoke, window, events, clipboard, autostart).

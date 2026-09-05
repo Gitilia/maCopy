@@ -18,6 +18,7 @@ Living list of shipping ideas. Checked items are done (or landed in the current 
 - [x] **Color swatches** — hex/rgb/hsl entries show a preview chip (Ditto/Pastebot-style)
 - [x] **SQLite speed pragmas** — WAL + synchronous=NORMAL so reads don't block on writer fsyncs
 - [x] **Memoized list rows** — selection/focus changes no longer re-render every row's preview
+- [x] **Menu-bar template icon** — clipboard + ∞, tinted by macOS (not the dark app icon)
 
 ## Next up (high value)
 

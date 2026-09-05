@@ -31,4 +31,17 @@ describe("SearchBar", () => {
     const input = screen.getByPlaceholderText("Search…");
     expect(input).toBeInTheDocument();
   });
+
+  it("calls onOpenSettings when the gear is pressed", async () => {
+    const onOpenSettings = vi.fn();
+    const user = userEvent.setup();
+    render(<SearchBar value="" onChange={() => {}} onOpenSettings={onOpenSettings} />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+  });
+
+  it("hides the settings gear when onOpenSettings is omitted", () => {
+    render(<SearchBar value="" onChange={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+  });
 });

@@ -356,7 +356,7 @@ export default function App() {
         />
       ) : (
         <>
-          <div className="shrink-0 px-2 pb-0" data-tauri-drag-region>
+          <div className="shrink-0 px-2 pb-0">
             <SearchBar
               value={query}
               onChange={(v) => {
@@ -365,6 +365,7 @@ export default function App() {
                 setAnchorIndex(0);
                 setSelectedIds(new Set());
               }}
+              onOpenSettings={() => setShowSettings(true)}
             />
           </div>
 
