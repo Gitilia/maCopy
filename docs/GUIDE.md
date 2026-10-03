@@ -48,6 +48,7 @@ login** to stick across rebuilds (see step 4 below).
 - [ ] Global hotkey `` Ctrl+` `` opens/closes the picker
 - [ ] Gear next to Search opens the Settings panel
 - [ ] (Optional) Settings → **Launch at login** turned on
+- [ ] (Optional) Settings → **Capture Downloads folder** on — new downloads appear in history
 
 ---
 
@@ -67,8 +68,8 @@ field → press your new combo.
 
 | Action | How |
 |---|---|
-| Paste an item into the app you were just using | Click it, or select + `Enter` |
-| **Drag** an item onto another app | Click and drag the row — the picker hides so you can drop |
+| Paste an item into the app you were just using | Click it, or select + `Enter` (images paste as images, not as `[image …]` text) |
+| **Drag** an item onto another app | Click-hold the row and move ~8px; drop on Finder, Messages, etc. |
 | Paste **plain** (strip formatting) | `⌥`/`Alt` + click, or right-click → **Paste plain** |
 | Paste with a transform | Right-click → **Transform** → pick one |
 | Paste the Nth item directly (no picker needed) | `Cmd+1` … `Cmd+9` while picker is open |
@@ -93,8 +94,7 @@ On macOS, **Control+click** opens the context menu (same as right-click). Use **
 
 ### What you'll see in the list
 
-- **Images** show a small thumbnail; the full-resolution image stays in
-  the database and is only loaded when you actually paste.
+- **Images** show a small thumbnail in the list. Click/Enter pastes a real PNG. Rows captured before 2026-10-03 as `[image WxH]` stubs paste a thumbnail until you recapture.
 - **Colors** — an entry that's *exactly* a hex/rgb/hsl value (e.g.
   `#3366ff`) shows a small color chip next to it.
 - **Sensitive items** (passwords, card numbers, banking details) show
@@ -145,7 +145,7 @@ two-finger / right-click, or the gear.)
 |---|---|
 | Hotkey does nothing | Settings → check it isn't a duplicate of a macOS shortcut (the old default `Cmd+\`` conflicted with window-cycling — current default is `` Ctrl+` ``) |
 | Paste doesn't happen (item copies but old app doesn't receive it) | Grant **Accessibility** permission — System Settings → Privacy & Security → Accessibility → add/enable maCopy |
-| Drag onto another app does nothing | Click-hold and move ~8px; drop after the picker hides. If the file was a download you already moved, the path is stale — copy/paste instead |
+| Drag onto another app does nothing | Click-hold and move ~8px, then drop. The picker stays up during the drag. If the file was a download you already moved, the path is stale — copy/paste instead |
 | Image pastes as `[image 1234x567]` | Update to a build after 2026-10-03. Recapture the screenshot if it was stored as a stub before that fix. |
 | New Downloads files don't appear | Settings → **Capture Downloads folder** on; wait ~1s after the download finishes; tray **Pause monitoring** also pauses this |
 | App won't open ("cannot verify developer") | Right-click → Open, or `xattr -cr /Applications/maCopy.app` — see [docs/SHARING.md](SHARING.md) |
