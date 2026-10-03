@@ -5,6 +5,10 @@ All notable changes to maCopy. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- Capture finished files from `~/Downloads` into history (Settings toggle, on by default). Existing files are not imported; in-progress `.crdownload` / `.download` / `.part` files are skipped. PNGs are stored as images.
+- Drag any history row onto another app (screenshot → Messages, PDF → Finder, …). Click still pastes; moving the pointer starts a native file drag.
+
 ### Changed
 - Menu-bar glyph is a clipboard with an infinity mark (template image so
   macOS tints it). Replaces the dark app icon that collapsed into a grey pill.

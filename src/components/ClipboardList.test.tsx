@@ -15,6 +15,7 @@ describe("ClipboardList", () => {
     onShiftClick: vi.fn(),
     onPlainClick: vi.fn(),
     onContextMenu: vi.fn(),
+    onDragStart: vi.fn(),
     setFocusIndex: vi.fn(),
   };
 
@@ -42,12 +43,14 @@ describe("ClipboardList", () => {
     expect(screen.getByText("PIN")).toBeInTheDocument();
   });
 
-  it("calls onSelect when entry is mouse-downed without modifiers", () => {
+  it("calls onSelect when entry is clicked without modifiers", () => {
     const onSelect = vi.fn();
     const entries = [makeEntry({ content: "Click me" })];
     render(<ClipboardList {...defaultProps} entries={entries} onSelect={onSelect} />);
 
-    fireEvent.mouseDown(screen.getByText("Click me"));
+    const el = screen.getByText("Click me");
+    fireEvent.pointerDown(el, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(el);
     expect(onSelect).toHaveBeenCalledWith(entries[0], { plain: false });
   });
 
@@ -55,7 +58,9 @@ describe("ClipboardList", () => {
     const onSelect = vi.fn();
     const entries = [makeEntry({ content: "Rich stuff" })];
     render(<ClipboardList {...defaultProps} entries={entries} onSelect={onSelect} />);
-    fireEvent.mouseDown(screen.getByText("Rich stuff"), { altKey: true, button: 0 });
+    const el = screen.getByText("Rich stuff");
+    fireEvent.pointerDown(el, { altKey: true, button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(el);
     expect(onSelect).toHaveBeenCalledWith(entries[0], { plain: true });
   });
 
@@ -155,7 +160,7 @@ describe("ClipboardList", () => {
     render(
       <ClipboardList {...defaultProps} entries={entries} onCtrlClick={onCtrlClick} />
     );
-    fireEvent.mouseDown(screen.getByText("Ctrl item"), { metaKey: true, button: 0 });
+    fireEvent.pointerDown(screen.getByText("Ctrl item"), { metaKey: true, button: 0 });
     expect(onCtrlClick).toHaveBeenCalledWith(0);
   });
 
@@ -171,7 +176,7 @@ describe("ClipboardList", () => {
         onSelect={onSelect}
       />
     );
-    fireEvent.mouseDown(screen.getByText("Control item"), { ctrlKey: true, button: 0 });
+    fireEvent.pointerDown(screen.getByText("Control item"), { ctrlKey: true, button: 0 });
     expect(onCtrlClick).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
   });
@@ -182,7 +187,7 @@ describe("ClipboardList", () => {
     render(
       <ClipboardList {...defaultProps} entries={entries} onShiftClick={onShiftClick} />
     );
-    fireEvent.mouseDown(screen.getByText("Shift item"), { shiftKey: true, button: 0 });
+    fireEvent.pointerDown(screen.getByText("Shift item"), { shiftKey: true, button: 0 });
     expect(onShiftClick).toHaveBeenCalledWith(0);
   });
 
@@ -224,5 +229,25 @@ describe("ClipboardList", () => {
     );
     render(<ClipboardList {...defaultProps} entries={entries} showImages={false} />);
     expect(screen.getByText("IMG")).toBeInTheDocument();
+  });
+
+  it("calls onDragStart instead of onSelect when the pointer moves", () => {
+    const onSelect = vi.fn();
+    const onDragStart = vi.fn();
+    const entries = [makeEntry({ content: "Drag me" })];
+    render(
+      <ClipboardList
+        {...defaultProps}
+        entries={entries}
+        onSelect={onSelect}
+        onDragStart={onDragStart}
+      />
+    );
+    const el = screen.getByText("Drag me");
+    fireEvent.pointerDown(el, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(el, { clientX: 40, clientY: 10 });
+    fireEvent.pointerUp(el);
+    expect(onDragStart).toHaveBeenCalledWith(entries[0]);
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });

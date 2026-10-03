@@ -26,6 +26,7 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     window_width: 420,
     window_height: 560,
     hotkey: "ctrl+`",
+    watch_downloads: true,
     ...overrides,
   };
 }

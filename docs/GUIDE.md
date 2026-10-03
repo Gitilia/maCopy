@@ -68,6 +68,7 @@ field → press your new combo.
 | Action | How |
 |---|---|
 | Paste an item into the app you were just using | Click it, or select + `Enter` |
+| **Drag** an item onto another app | Click and drag the row — the picker hides so you can drop |
 | Paste **plain** (strip formatting) | `⌥`/`Alt` + click, or right-click → **Paste plain** |
 | Paste with a transform | Right-click → **Transform** → pick one |
 | Paste the Nth item directly (no picker needed) | `Cmd+1` … `Cmd+9` while picker is open |
@@ -113,6 +114,7 @@ two-finger / right-click, or the gear.)
 |---|---|
 | Global hotkey | Re-bind the open/close shortcut |
 | Show images | Toggle thumbnail rendering in the list (off = faster on huge histories) |
+| Capture Downloads folder | New finished downloads appear in history (`~/Downloads`; does not import old files) |
 | Max history | 1K / 5K / 10K / 50K entries kept before auto-trim (pinned items are exempt) |
 | Window position | Near cursor, center, or a screen corner |
 | Launch at login | Registers/unregisters a macOS Login Item — see [docs/LAUNCH-AT-LOGIN.md](LAUNCH-AT-LOGIN.md) |
@@ -130,7 +132,8 @@ two-finger / right-click, or the gear.)
   ```
   ~/Library/Application Support/maCopy/clipboard.db
   ```
-- You can pause monitoring any time from the tray menu.
+- You can pause monitoring any time from the tray menu (also pauses Downloads ingest).
+- New files in `~/Downloads` are captured when **Capture Downloads folder** is on (default). Existing files are not imported.
 - Full picture, including what's *not yet* implemented (encryption at
   rest, per-app exclusions): [ROADMAP.md](../ROADMAP.md) → "Privacy & trust".
 
@@ -142,6 +145,8 @@ two-finger / right-click, or the gear.)
 |---|---|
 | Hotkey does nothing | Settings → check it isn't a duplicate of a macOS shortcut (the old default `Cmd+\`` conflicted with window-cycling — current default is `` Ctrl+` ``) |
 | Paste doesn't happen (item copies but old app doesn't receive it) | Grant **Accessibility** permission — System Settings → Privacy & Security → Accessibility → add/enable maCopy |
+| Drag onto another app does nothing | Click-hold and move ~8px; drop after the picker hides. If the file was a download you already moved, the path is stale — copy/paste instead |
+| New Downloads files don't appear | Settings → **Capture Downloads folder** on; wait ~1s after the download finishes; tray **Pause monitoring** also pauses this |
 | App won't open ("cannot verify developer") | Right-click → Open, or `xattr -cr /Applications/maCopy.app` — see [docs/SHARING.md](SHARING.md) |
 | Launch at login doesn't stick after rebuild | You're running a dev/rebuilt binary at a new path — install the `.app` under `/Applications` and re-toggle the setting |
 | App feels slow / using lots of memory | Update to the latest build — see the performance notes in [README.md](../README.md#architecture); file it as a regression if it persists |

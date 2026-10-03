@@ -19,6 +19,7 @@ export interface Settings {
   window_width: number;
   window_height: number;
   hotkey: string;
+  watch_downloads: boolean;
 }
 
 /** How many history rows to request for the picker UI. */

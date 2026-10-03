@@ -19,6 +19,8 @@ Living list of shipping ideas. Checked items are done (or landed in the current 
 - [x] **SQLite speed pragmas** — WAL + synchronous=NORMAL so reads don't block on writer fsyncs
 - [x] **Memoized list rows** — selection/focus changes no longer re-render every row's preview
 - [x] **Menu-bar template icon** — clipboard + ∞, tinted by macOS (not the dark app icon)
+- [x] **Drag history items** onto other apps (native file drag)
+- [x] **Downloads ingest** — new finished files in `~/Downloads` (toggle in Settings)
 
 ## Next up (high value)
 
@@ -58,7 +60,6 @@ Living list of shipping ideas. Checked items are done (or landed in the current 
 ### UX polish
 - Compact vs comfortable density
 - Pin board / tabs (All · Pins · Images · Sensitive)
-- Drag item onto another app
 - Keyboard: Tab into transforms, `/` transform palette
 - Menu bar: last N items quick-paste submenu
 - Sound / haptic optional on paste

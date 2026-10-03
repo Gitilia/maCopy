@@ -131,6 +131,7 @@ function VisualApp() {
             e.preventDefault();
             setMenu({ x: e.clientX, y: e.clientY, entry });
           }}
+          onDragStart={(entry) => setBanner(`Drag ${entry.content_type} #${entry.id}`)}
           setFocusIndex={setFocusIndex}
         />
       </div>

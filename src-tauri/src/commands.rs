@@ -7,6 +7,7 @@ use tauri::{Manager, State};
 pub struct DbState(pub Arc<Database>);
 pub struct PausedState(pub Arc<AtomicBool>);
 pub struct LastHashState(pub LastHash);
+pub struct WatchDownloadsState(pub Arc<AtomicBool>);
 
 #[tauri::command]
 pub fn get_entries(db: State<'_, DbState>, limit: Option<i64>) -> Result<Vec<ClipboardEntry>, String> {
@@ -56,8 +57,66 @@ pub fn get_settings(db: State<'_, DbState>) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub fn set_setting(db: State<'_, DbState>, key: String, value: String) -> Result<(), String> {
-    db.0.set_setting(&key, &value).map_err(|e| e.to_string())
+pub fn set_setting(
+    db: State<'_, DbState>,
+    watch: State<'_, WatchDownloadsState>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    db.0.set_setting(&key, &value).map_err(|e| e.to_string())?;
+    if key == "watch_downloads" {
+        watch.0.store(value == "true", Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// Native drag-out so the user can drop a history item onto Finder, Slack, etc.
+#[tauri::command]
+pub fn start_item_drag(app: tauri::AppHandle, db: State<'_, DbState>, id: i64) -> Result<(), String> {
+    let entry = db
+        .0
+        .get_entry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("entry {} not found", id))?;
+    let path = crate::drag_out::materialize_drag_path(&entry)?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window missing".to_string())?;
+    let _ = window.hide();
+
+    #[cfg(target_os = "macos")]
+    {
+        use drag::{start_drag, DragItem, Image, Options};
+        use std::sync::mpsc;
+
+        let (tx, rx) = mpsc::channel();
+        let preview = crate::drag_out::drag_preview_or_placeholder(&path);
+        let drag_window = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let result = start_drag(
+                    &drag_window,
+                    DragItem::Files(vec![path]),
+                    Image::Raw(preview),
+                    |_result, _cursor| {},
+                    Options {
+                        skip_animatation_on_cancel_or_failure: true,
+                        ..Default::default()
+                    },
+                );
+                let _ = tx.send(result.map_err(|e| e.to_string()));
+            })
+            .map_err(|e| e.to_string())?;
+        rx.recv().map_err(|e| e.to_string())??;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        return Err("drag-out is only supported on macOS".into());
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
