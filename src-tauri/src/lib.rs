@@ -1,10 +1,12 @@
 mod clipboard;
 mod commands;
 mod db;
+mod downloads;
+mod drag_out;
 mod image_util;
 mod redact;
 
-use commands::{DbState, LastHashState, PausedState};
+use commands::{DbState, LastHashState, PausedState, WatchDownloadsState};
 use db::Database;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -252,9 +254,17 @@ fn position_window(window: &tauri::WebviewWindow, position: &str) {
 pub fn run() {
     let db = Arc::new(Database::new().expect("Failed to initialize database"));
     let paused = Arc::new(AtomicBool::new(false));
+    let watch_downloads = Arc::new(AtomicBool::new(
+        db.get_settings()
+            .map(|s| s.watch_downloads)
+            .unwrap_or(true),
+    ));
 
     let db_for_polling = db.clone();
     let paused_for_polling = paused.clone();
+    let db_for_downloads = db.clone();
+    let paused_for_downloads = paused.clone();
+    let watch_for_downloads = watch_downloads.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -274,6 +284,7 @@ pub fn run() {
         )
         .manage(DbState(db.clone()))
         .manage(PausedState(paused.clone()))
+        .manage(WatchDownloadsState(watch_downloads.clone()))
         // LastHashState is added in .setup() after start_polling returns it
         .invoke_handler(tauri::generate_handler![
             commands::get_entries,
@@ -291,6 +302,7 @@ pub fn run() {
             commands::paste_and_refocus,
             commands::copy_to_clipboard,
             commands::set_hotkey,
+            commands::start_item_drag,
         ])
         .setup(move |app| {
             let ignore_blur_until = Arc::new(AtomicU64::new(0));
@@ -392,6 +404,13 @@ pub fn run() {
                 paused_for_polling,
             );
             app.manage(LastHashState(last_hash));
+
+            downloads::start_polling(
+                app.handle().clone(),
+                db_for_downloads,
+                paused_for_downloads,
+                watch_for_downloads,
+            );
 
             Ok(())
         })

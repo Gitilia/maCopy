@@ -13,6 +13,8 @@ macOS clipboard manager in the menu bar. Built with Tauri 2, React, TypeScript, 
 | Menu bar | No dock icon; tray glyph is a clipboard with ∞ |
 | Global hotkey | `` Ctrl+` `` opens the window (does not steal macOS Cmd+` window-cycle); configurable in Settings |
 | Clipboard monitoring | Watches pasteboard changeCount; captures text, images, and file paths |
+| Downloads | Optional watch of `~/Downloads`; finished files (and PNGs as images) join history |
+| Drag out | Drag a row onto Finder, Messages, Slack, etc. Click still pastes |
 | List performance | Truncated previews in list API; image blobs stay in SQLite until paste |
 | Search | Full-text filtering via SQLite FTS5 |
 | Quick paste | `Cmd+1` through `Cmd+9` paste the Nth item into the previous app |
@@ -66,6 +68,7 @@ The app will compile the Rust backend, start the Vite dev server, and launch the
 |---|---|
 | Open/close window | Click tray icon or press `` Ctrl+` `` (configurable in Settings) |
 | Paste an entry | Click it, or press `Enter` |
+| Drag an entry onto another app | Click and drag the row (picker hides so you can drop) |
 | Paste plain (no formatting) | `⌥`/`Alt`+click, or right-click → Paste plain |
 | Copy without pasting | Right-click → Copy |
 | Transforms | Right-click → Transform (trim, case, JSON, …) |
@@ -107,6 +110,8 @@ maCopy/
 │       ├── main.rs             # Binary entry point
 │       ├── lib.rs              # App setup: tray, hotkey, window management
 │       ├── clipboard.rs        # Background polling thread (500ms, SHA-256 dedup)
+│       ├── downloads.rs        # ~/Downloads watcher (new files only)
+│       ├── drag_out.rs         # Materialize a history item as a file for OS drag
 │       ├── db.rs               # SQLite CRUD + FTS5 + settings + auto-trim
 │       └── commands.rs         # Tauri IPC commands
 ├── .cursor/rules/              # Cursor AI rules for this project
@@ -148,6 +153,12 @@ maCopy/
 
 A background Rust thread watches the macOS pasteboard **changeCount** and only reads the clipboard when it changes. Text, images (full PNG + thumbnail), and file paths are captured. List IPC returns truncated / redacted previews and image thumbnails — not multi‑MB blobs.
 
+A second thread polls `~/Downloads` for files that appear after launch. In-progress browser temps are skipped; PNGs are stored as images so they can be dragged like screenshots.
+
+### Drag out
+
+Click still pastes. Moving the pointer ~8px starts a native macOS file drag (images and text are written to a temp file first). The picker hides so you can drop onto another app.
+
 ### Paste and return
 
 When you select an entry, maCopy writes it to the system clipboard (text or image), hides its window, waits briefly for macOS to refocus the previous app, then simulates `Cmd+V` via AppleScript. This requires Accessibility permission. Optional transforms (plain, trim, JSON, …) run before the write.
@@ -173,9 +184,9 @@ The SQLite database is stored at:
 See **[docs/TESTING.md](docs/TESTING.md)** for the full map.
 
 ```bash
-npm test           # ~72 frontend tests
-npm run test:rust  # ~67 Rust tests
-npm run check      # lint + all tests (~139)
+npm test           # ~82 frontend tests
+npm run test:rust  # ~78 Rust tests
+npm run check      # lint + all tests (~160)
 ```
 
 ## Building for Release

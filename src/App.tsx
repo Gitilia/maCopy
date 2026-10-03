@@ -389,6 +389,11 @@ export default function App() {
                 }
                 setContextMenu({ x: e.clientX, y: e.clientY, entry });
               }}
+              onDragStart={(entry) => {
+                invoke("start_item_drag", { id: entry.id }).catch((err) => {
+                  console.error("Drag failed:", err);
+                });
+              }}
               setFocusIndex={setFocusIndex}
             />
           </div>
@@ -397,7 +402,7 @@ export default function App() {
             <span>
               {selectedCount > 1
                 ? `${selectedCount} selected`
-                : "⌘1-9 paste · ⌥ click plain"}
+                : "⌘1-9 paste · drag to drop"}
             </span>
             <span>{entries.length} items</span>
           </div>

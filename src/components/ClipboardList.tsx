@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import type { ClipboardEntry } from "../types";
+import { isDragGesture } from "../drag";
 
 // Cheap, anchored regex — only matches when the *whole* trimmed entry is a
 // color literal, so it never lights up mid-paragraph substrings.
@@ -22,6 +23,7 @@ interface Props {
   onShiftClick: (index: number) => void;
   onPlainClick: (index: number) => void;
   onContextMenu: (e: React.MouseEvent, entry: ClipboardEntry) => void;
+  onDragStart: (entry: ClipboardEntry) => void;
   setFocusIndex: (i: number) => void;
 }
 
@@ -114,11 +116,10 @@ interface RowProps {
   onCtrlClick: (index: number) => void;
   onShiftClick: (index: number) => void;
   onContextMenu: (e: React.MouseEvent, entry: ClipboardEntry) => void;
+  onDragStart: (entry: ClipboardEntry) => void;
   setFocusIndex: (i: number) => void;
 }
 
-// Memoized so selection/focus changes elsewhere in the list don't re-render
-// every row's preview (image decode, color regex, etc.) each time.
 const Row = memo(function Row({
   entry,
   index: i,
@@ -129,19 +130,24 @@ const Row = memo(function Row({
   onCtrlClick,
   onShiftClick,
   onContextMenu,
+  onDragStart,
   setFocusIndex,
 }: RowProps) {
+  const press = useRef<{
+    x: number;
+    y: number;
+    plain: boolean;
+    dragged: boolean;
+  } | null>(null);
+
   return (
     <div
-      className={`flex items-start gap-2 px-3 py-2 cursor-pointer transition-colors
+      className={`flex items-start gap-2 px-3 py-2 cursor-grab transition-colors
         ${isSelected ? "bg-accent/10" : ""}
         ${isFocused && !isSelected ? "bg-surface-hover" : ""}
         ${!isSelected && !isFocused ? "hover:bg-surface-hover" : ""}`}
-      onMouseDown={(e) => {
-        // Use mousedown so paste wins the race against window blur/hide.
+      onPointerDown={(e) => {
         if (e.button !== 0) return;
-        // Control+click is the macOS context-menu gesture — do not multi-select
-        // (Cmd+Click) or paste; let onContextMenu open the menu.
         if (e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           return;
@@ -156,12 +162,32 @@ const Row = memo(function Row({
           onShiftClick(i);
           return;
         }
-        e.preventDefault();
-        // ⌥/Alt = paste without formatting
-        onSelect(entry, { plain: e.altKey });
+        press.current = {
+          x: e.clientX,
+          y: e.clientY,
+          plain: e.altKey,
+          dragged: false,
+        };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const p = press.current;
+        if (!p || p.dragged) return;
+        if (isDragGesture(p.x, p.y, e.clientX, e.clientY)) {
+          p.dragged = true;
+          onDragStart(entry);
+        }
+      }}
+      onPointerUp={() => {
+        const p = press.current;
+        press.current = null;
+        if (!p || p.dragged) return;
+        onSelect(entry, { plain: p.plain });
+      }}
+      onPointerCancel={() => {
+        press.current = null;
       }}
       onClick={(e) => {
-        // Prevent the follow-up click from doing anything extra.
         e.preventDefault();
       }}
       onContextMenu={(e) => onContextMenu(e, entry)}
@@ -209,6 +235,7 @@ export default function ClipboardList({
   onCtrlClick,
   onShiftClick,
   onContextMenu,
+  onDragStart,
   setFocusIndex,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -243,6 +270,7 @@ export default function ClipboardList({
           onCtrlClick={onCtrlClick}
           onShiftClick={onShiftClick}
           onContextMenu={onContextMenu}
+          onDragStart={onDragStart}
           setFocusIndex={setFocusIndex}
         />
       ))}

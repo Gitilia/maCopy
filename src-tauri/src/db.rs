@@ -34,6 +34,7 @@ pub struct Settings {
     pub window_width: i64,
     pub window_height: i64,
     pub hotkey: String,
+    pub watch_downloads: bool,
 }
 
 pub const DEFAULT_HOTKEY: &str = "ctrl+`";
@@ -50,6 +51,7 @@ impl Default for Settings {
             window_width: 420,
             window_height: 560,
             hotkey: DEFAULT_HOTKEY.to_string(),
+            watch_downloads: true,
         }
     }
 }
@@ -201,6 +203,10 @@ impl Database {
             "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
             params!["hotkey", &defaults.hotkey],
         )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+            params!["watch_downloads", defaults.watch_downloads.to_string()],
+        )?;
 
         // Migrate installs that still use Cmd+` (steals macOS window-cycle).
         let current_hotkey: String = conn
@@ -235,6 +241,16 @@ impl Database {
             params![content, content_type, now, content_hash, thumbnail],
         )?;
         Ok(conn.last_insert_rowid())
+    }
+
+    pub fn has_hash(&self, content_hash: &str) -> SqlResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM clipboard_entries WHERE content_hash = ?1",
+            params![content_hash],
+            |row| row.get(0),
+        )?;
+        Ok(n > 0)
     }
 
     /// Build missing image thumbnails from stored full PNGs (best-effort, capped).
@@ -428,6 +444,7 @@ impl Database {
             window_width: get("window_width", "420").parse().unwrap_or(420),
             window_height: get("window_height", "560").parse().unwrap_or(560),
             hotkey: get("hotkey", DEFAULT_HOTKEY),
+            watch_downloads: get("watch_downloads", "true") == "true",
         })
     }
 
@@ -498,6 +515,7 @@ mod tests {
         assert_eq!(s.window_width, 420);
         assert_eq!(s.window_height, 560);
         assert_eq!(s.hotkey, DEFAULT_HOTKEY);
+        assert!(s.watch_downloads);
     }
 
     #[test]
@@ -535,6 +553,15 @@ mod tests {
         assert_eq!(entries[0].content, "hello world");
         assert_eq!(entries[0].content_type, "text");
         assert!(!entries[0].pinned);
+    }
+
+    #[test]
+    fn has_hash_detects_inserted_row() {
+        let db = test_db();
+        assert!(!db.has_hash("hash1").unwrap());
+        db.insert_entry("hello world", "text", "hash1", None).unwrap();
+        assert!(db.has_hash("hash1").unwrap());
+        assert!(!db.has_hash("hash2").unwrap());
     }
 
     #[test]
@@ -770,6 +797,11 @@ mod tests {
         db.set_setting("launch_at_login", "true").unwrap();
         let s = db.get_settings().unwrap();
         assert!(s.launch_at_login);
+
+        assert!(s.watch_downloads);
+        db.set_setting("watch_downloads", "false").unwrap();
+        let s = db.get_settings().unwrap();
+        assert!(!s.watch_downloads);
     }
 
     #[test]

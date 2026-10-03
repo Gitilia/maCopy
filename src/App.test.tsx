@@ -93,7 +93,8 @@ describe("App", () => {
       expect(screen.getByText("Click me")).toBeInTheDocument();
     });
 
-    fireEvent.mouseDown(screen.getByText("Click me"));
+    fireEvent.pointerDown(screen.getByText("Click me"));
+    fireEvent.pointerUp(screen.getByText("Click me"));
 
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("paste_and_refocus", {
@@ -101,6 +102,28 @@ describe("App", () => {
         contentType: "text",
       });
     });
+  });
+
+  it("starts native drag instead of paste when the pointer moves", async () => {
+    const entries = [makeEntry({ content: "Drag me" })];
+    mockTauriCommands(entries);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Drag me")).toBeInTheDocument();
+    });
+
+    const el = screen.getByText("Drag me");
+    fireEvent.pointerDown(el, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(el, { clientX: 40, clientY: 10 });
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("start_item_drag", { id: entries[0].id });
+    });
+
+    fireEvent.pointerUp(el);
+    expect(mockInvoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
   });
 
   it("invokes copy_to_clipboard (not paste_and_refocus) from the Copy context menu action", async () => {
@@ -307,7 +330,7 @@ describe("App", () => {
     });
 
     // Ctrl+Click to select (doesn't trigger paste)
-    fireEvent.mouseDown(screen.getByText("To delete"), { metaKey: true, button: 0 });
+    fireEvent.pointerDown(screen.getByText("To delete"), { metaKey: true, button: 0 });
 
     // Clear the mock calls from setup
     mockInvoke.mockClear();

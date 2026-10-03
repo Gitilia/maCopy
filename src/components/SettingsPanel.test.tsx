@@ -33,6 +33,11 @@ describe("SettingsPanel", () => {
     expect(screen.getByText("Show image previews")).toBeInTheDocument();
   });
 
+  it("shows capture Downloads toggle", () => {
+    render(<SettingsPanel {...defaultProps} />);
+    expect(screen.getByText("Capture Downloads folder")).toBeInTheDocument();
+  });
+
   it("shows max history buttons", () => {
     render(<SettingsPanel {...defaultProps} />);
     expect(screen.getByText("1K")).toBeInTheDocument();
@@ -73,6 +78,21 @@ describe("SettingsPanel", () => {
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
         key: "show_images",
+        value: "false",
+      });
+    });
+  });
+
+  it("invokes set_setting when toggling watch_downloads", async () => {
+    mockInvoke.mockResolvedValue(makeSettings({ watch_downloads: false }));
+
+    render(<SettingsPanel {...defaultProps} />);
+    const switches = screen.getAllByRole("switch");
+    fireEvent.click(switches[2]);
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
+        key: "watch_downloads",
         value: "false",
       });
     });

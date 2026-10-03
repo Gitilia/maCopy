@@ -165,6 +165,16 @@ export default function SettingsPanel({ settings: initialSettings, onClose, onUp
           onChange={(v) => updateSetting("show_images", String(v))}
         />
 
+        <ToggleRow
+          label="Capture Downloads folder"
+          checked={settings.watch_downloads}
+          onChange={(v) => updateSetting("watch_downloads", String(v))}
+        />
+        <p className="text-[11px] text-text-secondary -mt-3">
+          New files that finish downloading appear in history. Existing files are not imported.
+          Drag any row out of the picker onto another app.
+        </p>
+
         <HotkeyRow
           hotkey={settings.hotkey}
           onSaved={(updated) => {
@@ -229,7 +239,8 @@ export default function SettingsPanel({ settings: initialSettings, onClose, onUp
 }
 
 function parseSettingValue(key: string, value: string): unknown {
-  if (key === "launch_at_login" || key === "show_images") return value === "true";
+  if (key === "launch_at_login" || key === "show_images" || key === "watch_downloads")
+    return value === "true";
   if (key === "max_history" || key === "window_width" || key === "window_height")
     return parseInt(value, 10);
   return value;
