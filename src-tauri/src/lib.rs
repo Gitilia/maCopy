@@ -6,7 +6,7 @@ mod drag_out;
 mod image_util;
 mod redact;
 
-use commands::{DbState, LastHashState, PausedState, WatchDownloadsState};
+use commands::{DbState, DraggingState, LastHashState, PausedState, WatchDownloadsState};
 use db::Database;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -254,6 +254,7 @@ fn position_window(window: &tauri::WebviewWindow, position: &str) {
 pub fn run() {
     let db = Arc::new(Database::new().expect("Failed to initialize database"));
     let paused = Arc::new(AtomicBool::new(false));
+    let dragging = Arc::new(AtomicBool::new(false));
     let watch_downloads = Arc::new(AtomicBool::new(
         db.get_settings()
             .map(|s| s.watch_downloads)
@@ -285,6 +286,7 @@ pub fn run() {
         .manage(DbState(db.clone()))
         .manage(PausedState(paused.clone()))
         .manage(WatchDownloadsState(watch_downloads.clone()))
+        .manage(DraggingState(dragging.clone()))
         // LastHashState is added in .setup() after start_polling returns it
         .invoke_handler(tauri::generate_handler![
             commands::get_entries,
@@ -374,16 +376,24 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let w = window.clone();
                 let ignore_blur_until = ignore_blur_until.clone();
+                let dragging = dragging.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::Focused(false) = event {
+                        if dragging.load(Ordering::Relaxed) {
+                            return;
+                        }
                         if now_millis() < ignore_blur_until.load(Ordering::Relaxed) {
                             return;
                         }
                         // Delay hide so left-clicks inside the list finish before
                         // macOS/webview focus churn can cancel them.
                         let w2 = w.clone();
+                        let dragging2 = dragging.clone();
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(180));
+                            if dragging2.load(Ordering::Relaxed) {
+                                return;
+                            }
                             if !w2.is_focused().unwrap_or(false) {
                                 let _ = w2.hide();
                             }

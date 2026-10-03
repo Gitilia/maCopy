@@ -34,7 +34,7 @@ Tauri APIs are mocked in `src/test/setup.ts` (invoke, window, events, clipboard,
 ### Backend (`src-tauri/src/**` `#[cfg(test)]`)
 
 - SQLite CRUD, FTS5 (incl. `/path` / `github.com` punctuation), trim + pin preservation, settings
-- List previews: truncate text, omit image blobs, return thumbnails (including stub `[image WxH]` rows)
+- List previews: truncate text, omit image blobs, return thumbnails (legacy `[image WxH]` stub rows still preview via thumbnail; paste resolves to a PNG)
 - Search excludes image rows (text-only FTS); App clears the list if search IPC fails
 - Sensitive redaction (card / password / banking) while `get_entry` stays full
 - Hotkey parser (`cmd+\`` etc.)
