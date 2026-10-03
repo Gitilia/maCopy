@@ -23,7 +23,7 @@ macOS clipboard manager in the menu bar. Built with Tauri 2, React, TypeScript, 
 | Pin | Pinned items stay at top and skip auto-delete |
 | Context menu | Right-click: Paste, Pin/Unpin, Delete (multi-select aware) |
 | Window | Resizable; size remembered; position: near cursor, center, or corner |
-| Auto-trim | Up to 50K entries (1K/5K/10K/50K); skips oversized images |
+| Auto-trim | Up to 50K entries (1K/5K/10K/50K); large screenshots are downscaled but still paste as PNG |
 | Appearance | Dark/light follows macOS |
 | Privacy | Ignores whitespace-only entries; redacts password/card previews; pause monitoring from tray |
 | Transforms | Option-click or right-click: plain text, trim, case, JSON, etc. |
@@ -157,7 +157,7 @@ A second thread polls `~/Downloads` for files that appear after launch. In-progr
 
 ### Drag out
 
-Click still pastes. Moving the pointer ~8px starts a native macOS file drag (images and text are written to a temp file first). The picker hides so you can drop onto another app.
+Click still pastes. Moving the pointer ~8px starts a native macOS file drag (images and text are written to a temp file first). Blur-hide is paused for the drag so the drop can finish; the picker hides afterward.
 
 ### Paste and return
 
@@ -169,7 +169,7 @@ The database uses a content-synced FTS5 virtual table with triggers that automat
 
 ### Window behavior
 
-The window uses `titleBarStyle: "overlay"` for native resize handles while keeping the frameless aesthetic. It's always-on-top and hides on blur (with a short delay so clicks register). Position is determined by the user's setting (near cursor via CoreGraphics, center, or a screen corner).
+The window uses `titleBarStyle: "overlay"` for native resize handles while keeping the frameless aesthetic. It's always-on-top and hides on blur (with a short delay so clicks register), except while a drag-out is in progress. Position is determined by the user's setting (near cursor via CoreGraphics, center, or a screen corner).
 
 ## Data storage
 
