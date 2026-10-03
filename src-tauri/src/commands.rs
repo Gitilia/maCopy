@@ -8,6 +8,7 @@ pub struct DbState(pub Arc<Database>);
 pub struct PausedState(pub Arc<AtomicBool>);
 pub struct LastHashState(pub LastHash);
 pub struct WatchDownloadsState(pub Arc<AtomicBool>);
+pub struct DraggingState(pub Arc<AtomicBool>);
 
 #[tauri::command]
 pub fn get_entries(db: State<'_, DbState>, limit: Option<i64>) -> Result<Vec<ClipboardEntry>, String> {
@@ -72,7 +73,12 @@ pub fn set_setting(
 
 /// Native drag-out so the user can drop a history item onto Finder, Slack, etc.
 #[tauri::command]
-pub fn start_item_drag(app: tauri::AppHandle, db: State<'_, DbState>, id: i64) -> Result<(), String> {
+pub fn start_item_drag(
+    app: tauri::AppHandle,
+    db: State<'_, DbState>,
+    dragging: State<'_, DraggingState>,
+    id: i64,
+) -> Result<(), String> {
     let entry = db
         .0
         .get_entry(id)
@@ -82,41 +88,45 @@ pub fn start_item_drag(app: tauri::AppHandle, db: State<'_, DbState>, id: i64) -
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window missing".to_string())?;
-    let _ = window.hide();
+
+    dragging.0.store(true, Ordering::Relaxed);
 
     #[cfg(target_os = "macos")]
-    {
+    let result = {
         use drag::{start_drag, DragItem, Image, Options};
         use std::sync::mpsc;
 
         let (tx, rx) = mpsc::channel();
         let preview = crate::drag_out::drag_preview_or_placeholder(&path);
         let drag_window = window.clone();
-        window
-            .run_on_main_thread(move || {
-                let result = start_drag(
-                    &drag_window,
-                    DragItem::Files(vec![path]),
-                    Image::Raw(preview),
-                    |_result, _cursor| {},
-                    Options {
-                        skip_animatation_on_cancel_or_failure: true,
-                        ..Default::default()
-                    },
-                );
-                let _ = tx.send(result.map_err(|e| e.to_string()));
-            })
-            .map_err(|e| e.to_string())?;
-        rx.recv().map_err(|e| e.to_string())??;
-    }
+        let start = window.run_on_main_thread(move || {
+            let result = start_drag(
+                &drag_window,
+                DragItem::Files(vec![path]),
+                Image::Raw(preview),
+                |_result, _cursor| {},
+                Options {
+                    skip_animatation_on_cancel_or_failure: true,
+                    ..Default::default()
+                },
+            );
+            let _ = tx.send(result.map_err(|e| e.to_string()));
+        });
+        match start {
+            Ok(()) => rx.recv().map_err(|e| e.to_string()).and_then(|r| r),
+            Err(e) => Err(e.to_string()),
+        }
+    };
 
     #[cfg(not(target_os = "macos"))]
-    {
+    let result: Result<(), String> = {
         let _ = path;
-        return Err("drag-out is only supported on macOS".into());
-    }
+        Err("drag-out is only supported on macOS".into())
+    };
 
-    Ok(())
+    dragging.0.store(false, Ordering::Relaxed);
+    let _ = window.hide();
+    result
 }
 
 #[tauri::command]
@@ -183,8 +193,13 @@ fn write_clipboard(
     let mut clipboard = arboard::Clipboard::new()
         .map_err(|e| format!("clipboard open failed: {}", e))?;
 
-    if kind == "image" && content.starts_with("data:image/") {
-        let (w, h, rgba) = crate::image_util::data_uri_to_rgba(content)?;
+    if kind == "image" {
+        let uri = if content.starts_with("data:image/") {
+            content.to_string()
+        } else {
+            crate::clipboard::pasteable_image_data_uri(content, None)?
+        };
+        let (w, h, rgba) = crate::image_util::data_uri_to_rgba(&uri)?;
         let img = crate::image_util::to_arboard_image(w, h, rgba);
         clipboard
             .set_image(img)

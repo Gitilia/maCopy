@@ -1,5 +1,7 @@
 use crate::db::Database;
-use crate::image_util::{encode_rgba_to_png, fit_rgba_under_bytes, make_thumbnail_data_uri};
+use crate::image_util::{
+    downscale_rgba, encode_rgba_to_png, fit_rgba_under_bytes, make_thumbnail_data_uri,
+};
 use arboard::Clipboard;
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -12,7 +14,9 @@ use tauri::{AppHandle, Emitter};
 /// Larger pasteboard images are downscaled — never silently dropped.
 pub(crate) const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// Cap stored full PNG size; list uses a separate tiny thumbnail.
-pub(crate) const MAX_STORED_PNG_BYTES: usize = 1_500_000;
+/// 8MB covers Retina screenshots; we never fall back to a `[image WxH]` text stub.
+pub(crate) const MAX_STORED_PNG_BYTES: usize = 8 * 1024 * 1024;
+const MIN_PASTE_EDGE: u32 = 400;
 
 /// Result of turning a pasteboard RGBA buffer into DB-ready fields.
 #[derive(Debug, Clone)]
@@ -50,8 +54,8 @@ pub(crate) fn fingerprint_image(width: usize, height: usize, bytes: &[u8]) -> St
     hex::encode(hasher.finalize())
 }
 
-/// Downscale if needed, build thumbnail + PNG (or stub). Never returns "skip".
-/// This is the regression lock for Retina screenshots that used to vanish.
+/// Downscale if needed, build thumbnail + a pasteable PNG data URI.
+/// Never stores `[image WxH]` — that used to paste as literal text.
 pub(crate) fn prepare_clipboard_image(
     width: u32,
     height: u32,
@@ -61,38 +65,65 @@ pub(crate) fn prepare_clipboard_image(
 ) -> Result<PreparedImage, String> {
     let orig_w = width;
     let orig_h = height;
-    let (w, h, fitted) = fit_rgba_under_bytes(width, height, rgba, max_rgba_bytes);
-    let downscaled = w < orig_w || h < orig_h;
+    let (mut w, mut h, mut fitted) = fit_rgba_under_bytes(width, height, rgba, max_rgba_bytes);
+    let mut downscaled = w < orig_w || h < orig_h;
     let thumb = make_thumbnail_data_uri(w, h, &fitted).ok();
 
-    match encode_rgba_to_png(w, h, &fitted) {
-        Ok(png_data) if png_data.len() <= max_png_bytes => {
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&png_data);
-            Ok(PreparedImage {
-                content: format!("data:image/png;base64,{}", b64),
-                thumbnail: thumb,
-                width: w,
-                height: h,
-                downscaled,
-                thumbnail_only: false,
-            })
-        }
-        Ok(_) => {
-            let stub = format!("[image {}x{}]", w, h);
-            if thumb.is_none() {
-                return Err("PNG too large and thumbnail failed".into());
+    loop {
+        match encode_rgba_to_png(w, h, &fitted) {
+            Ok(png_data) => {
+                let fits = png_data.len() <= max_png_bytes;
+                let at_floor = w.max(h) <= MIN_PASTE_EDGE;
+                if fits || at_floor {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_data);
+                    return Ok(PreparedImage {
+                        content: format!("data:image/png;base64,{}", b64),
+                        thumbnail: thumb,
+                        width: w,
+                        height: h,
+                        downscaled: downscaled || !fits,
+                        thumbnail_only: false,
+                    });
+                }
+                let next_edge = ((w.max(h) as f32) * 0.75).round().max(MIN_PASTE_EDGE as f32) as u32;
+                if next_edge >= w.max(h) {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_data);
+                    return Ok(PreparedImage {
+                        content: format!("data:image/png;base64,{}", b64),
+                        thumbnail: thumb,
+                        width: w,
+                        height: h,
+                        downscaled,
+                        thumbnail_only: false,
+                    });
+                }
+                let (nw, nh, nf) = downscale_rgba(w, h, &fitted, next_edge);
+                w = nw;
+                h = nh;
+                fitted = nf;
+                downscaled = true;
             }
-            Ok(PreparedImage {
-                content: stub,
-                thumbnail: thumb,
-                width: w,
-                height: h,
-                downscaled,
-                thumbnail_only: true,
-            })
+            Err(e) => return Err(format!("PNG encode failed: {}", e)),
         }
-        Err(e) => Err(format!("PNG encode failed: {}", e)),
     }
+}
+
+/// True when an older row stored a text stub instead of a PNG.
+pub fn is_image_stub(content: &str) -> bool {
+    let t = content.trim();
+    t.starts_with("[image ") && t.ends_with(']')
+}
+
+/// PNG data URI for paste/drag. Prefers full payload; falls back to thumbnail
+/// for legacy stub rows so we never put `[image 2541x1650]` on the pasteboard.
+pub fn pasteable_image_data_uri(content: &str, thumbnail: Option<&str>) -> Result<String, String> {
+    if content.starts_with("data:image/") {
+        return Ok(content.to_string());
+    }
+    if let Some(t) = thumbnail.map(str::trim).filter(|t| t.starts_with("data:image/")) {
+        return Ok(t.to_string());
+    }
+    Err("image entry has no PNG payload".into())
 }
 
 /// Shared state so paste_and_refocus can update the hash the polling
@@ -347,23 +378,37 @@ mod tests {
     }
 
     #[test]
-    fn prepare_thumbnail_only_when_png_cap_tiny() {
+    fn prepare_tiny_png_cap_still_stores_pasteable_data_uri() {
         let w = 200u32;
         let h = 200u32;
-        // High-entropy noise → PNG won't shrink under a tiny cap.
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
             let v = (i % 251) as u8;
             px.copy_from_slice(&[v, v.wrapping_mul(3), v.wrapping_mul(7), 255]);
         }
         let prepared = prepare_clipboard_image(w, h, &rgba, MAX_IMAGE_BYTES, 200).unwrap();
-        assert!(prepared.thumbnail_only);
-        assert!(prepared.content.starts_with("[image "));
-        assert!(prepared
-            .thumbnail
-            .as_ref()
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
+        assert!(
+            prepared.content.starts_with("data:image/png;base64,"),
+            "must paste as image, not a text stub; got {:?}",
+            &prepared.content[..prepared.content.len().min(40)]
+        );
+        assert!(!is_image_stub(&prepared.content));
+        assert!(prepared.thumbnail.is_some());
+    }
+
+    #[test]
+    fn pasteable_prefers_full_uri_and_falls_back_to_thumb() {
+        let full = "data:image/png;base64,FULL";
+        assert_eq!(
+            pasteable_image_data_uri(full, Some("data:image/png;base64,THUMB")).unwrap(),
+            full
+        );
+        assert_eq!(
+            pasteable_image_data_uri("[image 2541x1650]", Some("data:image/png;base64,THUMB"))
+                .unwrap(),
+            "data:image/png;base64,THUMB"
+        );
+        assert!(pasteable_image_data_uri("[image 10x10]", None).is_err());
     }
 
     #[test]

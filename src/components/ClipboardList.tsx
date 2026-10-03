@@ -175,6 +175,7 @@ const Row = memo(function Row({
         if (!p || p.dragged) return;
         if (isDragGesture(p.x, p.y, e.clientX, e.clientY)) {
           p.dragged = true;
+          e.preventDefault();
           onDragStart(entry);
         }
       }}

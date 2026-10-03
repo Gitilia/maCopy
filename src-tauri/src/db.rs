@@ -311,7 +311,7 @@ impl Database {
     pub fn get_entry(&self, id: i64) -> SqlResult<Option<ClipboardEntry>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, content, content_type, created_at, pinned, content_hash
+            "SELECT id, content, content_type, created_at, pinned, content_hash, thumbnail
              FROM clipboard_entries WHERE id = ?1",
         )?;
         let mut rows = stmt.query_map(params![id], map_full_entry)?;
@@ -459,10 +459,20 @@ impl Database {
 }
 
 fn map_full_entry(row: &rusqlite::Row<'_>) -> SqlResult<ClipboardEntry> {
+    let mut content: String = row.get(1)?;
+    let content_type: String = row.get(2)?;
+    let thumbnail: Option<String> = row.get(6)?;
+    if content_type == "image" {
+        if let Ok(uri) =
+            crate::clipboard::pasteable_image_data_uri(&content, thumbnail.as_deref())
+        {
+            content = uri;
+        }
+    }
     Ok(ClipboardEntry {
         id: row.get(0)?,
-        content: row.get(1)?,
-        content_type: row.get(2)?,
+        content,
+        content_type,
         created_at: row.get(3)?,
         pinned: row.get::<_, i32>(4)? != 0,
         content_hash: row.get(5)?,
@@ -854,6 +864,12 @@ mod tests {
         assert_eq!(entries[0].content, thumb);
         assert!(entries[0].truncated);
         assert_eq!(entries[0].content_type, "image");
+        let full = db.get_entry(entries[0].id).unwrap().unwrap();
+        assert!(
+            full.content.starts_with("data:image/png;base64,"),
+            "paste/drag must get a PNG URI, not the stub; got {:?}",
+            &full.content[..full.content.len().min(48)]
+        );
     }
 
     #[test]

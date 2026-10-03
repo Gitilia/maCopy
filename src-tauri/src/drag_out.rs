@@ -30,10 +30,8 @@ fn existing_file_path(content: &str) -> Result<PathBuf, String> {
 }
 
 fn write_image_temp(id: i64, content: &str) -> Result<PathBuf, String> {
-    if !content.starts_with("data:image/") {
-        return Err("image entry has no PNG payload".into());
-    }
-    let (w, h, rgba) = data_uri_to_rgba(content)?;
+    let uri = crate::clipboard::pasteable_image_data_uri(content, None)?;
+    let (w, h, rgba) = data_uri_to_rgba(&uri)?;
     let png = encode_rgba_to_png(w, h, &rgba).map_err(|e| e.to_string())?;
     let path = temp_dir().join(format!("macopy-{id}.png"));
     std::fs::write(&path, png).map_err(|e| e.to_string())?;

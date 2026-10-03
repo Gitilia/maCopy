@@ -5,6 +5,10 @@ All notable changes to maCopy. Format loosely follows
 
 ## [Unreleased]
 
+### Fixed
+- Oversized screenshots pasted as the literal text `[image 2541x1650]` — history now always keeps a PNG, and older stub rows paste/drag their thumbnail instead of the stub.
+- Drag-out died as soon as the picker hid (blur hide cancelled the macOS drag). The session now stays alive until drop.
+
 ### Added
 - Capture finished files from `~/Downloads` into history (Settings toggle, on by default). Existing files are not imported; in-progress `.crdownload` / `.download` / `.part` files are skipped. PNGs are stored as images.
 - Drag any history row onto another app (screenshot → Messages, PDF → Finder, …). Click still pastes; moving the pointer starts a native file drag.
