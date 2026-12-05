@@ -6,27 +6,81 @@ use std::path::{Path, PathBuf};
 
 const TEXT_DRAG_MAX: usize = 2 * 1024 * 1024;
 
+/// Directories from which `"file"` history entries are allowed to be dragged out.
+/// Prevents dragging arbitrary sensitive files (e.g. `~/.ssh`, `/etc`, `~/Library`).
+pub fn allowed_drag_dirs() -> Vec<PathBuf> {
+    let mut dirs_list = Vec::new();
+    let candidates = [
+        crate::downloads::downloads_dir(),
+        dirs::desktop_dir(),
+        dirs::document_dir(),
+        dirs::picture_dir(),
+        dirs::video_dir(),
+        dirs::audio_dir(),
+        dirs::public_dir(),
+    ];
+    for dir in candidates.into_iter().flatten() {
+        if !dirs_list.contains(&dir) {
+            dirs_list.push(dir);
+        }
+    }
+    dirs_list
+}
+
 /// Resolve a file we can hand to the OS drag session.
 pub fn materialize_drag_path(entry: &ClipboardEntry) -> Result<PathBuf, String> {
+    materialize_drag_path_in(entry, &allowed_drag_dirs())
+}
+
+pub(crate) fn materialize_drag_path_in(
+    entry: &ClipboardEntry,
+    allowed_dirs: &[PathBuf],
+) -> Result<PathBuf, String> {
     match entry.content_type.as_str() {
-        "file" => existing_file_path(&entry.content),
+        "file" => existing_file_path_in(&entry.content, allowed_dirs),
         "image" => write_image_temp(entry.id, &entry.content),
         _ => write_text_temp(entry.id, &entry.content),
     }
 }
 
-fn existing_file_path(content: &str) -> Result<PathBuf, String> {
+fn existing_file_path_in(content: &str, allowed_dirs: &[PathBuf]) -> Result<PathBuf, String> {
+    let canon_allowed: Vec<PathBuf> = allowed_dirs
+        .iter()
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .collect();
+
+    let mut saw_disallowed = false;
+
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         let p = PathBuf::from(trimmed);
-        if p.is_file() {
-            return Ok(p);
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            saw_disallowed = true;
+            continue;
         }
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(canon) = std::fs::canonicalize(&p) else {
+            continue;
+        };
+        if canon_allowed.iter().any(|dir| canon.starts_with(dir)) {
+            return Ok(canon);
+        }
+        saw_disallowed = true;
     }
-    Err("file no longer exists".into())
+
+    if saw_disallowed {
+        Err("file is outside allowed drag directories".into())
+    } else {
+        Err("file no longer exists".into())
+    }
 }
 
 fn write_image_temp(id: i64, content: &str) -> Result<PathBuf, String> {
@@ -99,13 +153,84 @@ mod tests {
     }
 
     #[test]
-    fn file_entry_uses_existing_path() {
+    fn file_entry_uses_existing_path_in_allowed_dir() {
         let dir = std::env::temp_dir().join(format!("macopy-drag-src-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("hello.pdf");
         std::fs::write(&src, b"pdf").unwrap();
-        let path = materialize_drag_path(&entry("file", src.to_str().unwrap())).unwrap();
-        assert_eq!(path, src);
+        let path = materialize_drag_path_in(&entry("file", src.to_str().unwrap()), &[dir.clone()])
+            .unwrap();
+        assert_eq!(path, std::fs::canonicalize(&src).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_entry_outside_allowed_dirs_is_rejected() {
+        let base = std::env::temp_dir().join(format!("macopy-drag-deny-{}", std::process::id()));
+        let allowed = base.join("Downloads");
+        let secret_dir = base.join(".ssh");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        let secret_key = secret_dir.join("id_ed25519");
+        std::fs::write(&secret_key, b"PRIVATE KEY").unwrap();
+
+        let err = materialize_drag_path_in(
+            &entry("file", secret_key.to_str().unwrap()),
+            &[allowed],
+        )
+        .unwrap_err();
+        assert!(err.contains("outside allowed drag directories"), "got: {err}");
+
+        // Default allowlist also rejects temp/non-allowlisted paths.
+        let err_default =
+            materialize_drag_path(&entry("file", secret_key.to_str().unwrap())).unwrap_err();
+        assert!(
+            err_default.contains("outside allowed drag directories"),
+            "got: {err_default}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_entry_symlink_inside_allowed_dir_is_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("macopy-drag-sym-{}", std::process::id()));
+        let allowed = base.join("Downloads");
+        let secret_dir = base.join(".ssh");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        let secret_key = secret_dir.join("id_ed25519");
+        std::fs::write(&secret_key, b"PRIVATE KEY").unwrap();
+
+        let link = allowed.join("innocent.txt");
+        symlink(&secret_key, &link).unwrap();
+
+        let err = materialize_drag_path_in(&entry("file", link.to_str().unwrap()), &[allowed])
+            .unwrap_err();
+        assert!(err.contains("outside allowed drag directories"), "got: {err}");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn text_entry_with_existing_path_drags_as_temp_txt_not_source_file() {
+        let dir = std::env::temp_dir().join(format!("macopy-drag-txtpath-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("id_ed25519");
+        std::fs::write(&secret, b"SECRET KEY MATERIAL").unwrap();
+        let path_str = secret.to_str().unwrap();
+
+        let mut e = entry("text", path_str);
+        e.id = 43;
+        let dragged = materialize_drag_path(&e).unwrap();
+        assert_ne!(dragged, secret);
+        assert!(dragged.ends_with("macopy-43.txt"));
+        assert_eq!(std::fs::read_to_string(&dragged).unwrap(), path_str);
+
+        let _ = std::fs::remove_file(&dragged);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -142,6 +142,74 @@ fn pasteboard_change_count() -> Option<isize> {
     None
 }
 
+/// Read real file URLs from the macOS pasteboard (`public.file-url`).
+/// Plain text that happens to resemble a filesystem path is NOT returned here.
+#[cfg(target_os = "macos")]
+fn pasteboard_file_paths() -> Option<Vec<String>> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
+    use objc2_foundation::NSURL;
+
+    let pb = NSPasteboard::generalPasteboard();
+    let items = pb.pasteboardItems()?;
+    let mut paths = Vec::new();
+    for item in items {
+        let Some(url_str) = (unsafe { item.stringForType(NSPasteboardTypeFileURL) }) else {
+            continue;
+        };
+        let Some(url) = NSURL::URLWithString(&url_str) else {
+            continue;
+        };
+        if !url.isFileURL() {
+            continue;
+        }
+        // Resolve macOS file-reference URLs (`file:///.file/id=...`) to real paths.
+        let resolved = url.filePathURL().unwrap_or(url);
+        if let Some(path) = resolved.path() {
+            let s = path.to_string();
+            if !s.is_empty() {
+                paths.push(s);
+            }
+        }
+    }
+    if paths.is_empty() {
+        None
+    } else {
+        Some(paths)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pasteboard_file_paths() -> Option<Vec<String>> {
+    None
+}
+
+/// Classify a pasteboard snapshot into `(content, content_type)`.
+///
+/// Only genuine file URLs from the pasteboard become `"file"` entries.
+/// Plain clipboard text is always stored as `"text"`, even if every line
+/// happens to match an existing path on disk (e.g. a copied SSH key path).
+pub(crate) fn classify_clipboard_entry(
+    file_urls: Option<Vec<String>>,
+    text: Option<String>,
+) -> Option<(String, &'static str)> {
+    if let Some(paths) = file_urls {
+        let clean: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !clean.is_empty() {
+            return Some((clean.join("\n"), "file"));
+        }
+    }
+    if let Some(t) = text {
+        if !t.trim().is_empty() {
+            return Some((t, "text"));
+        }
+    }
+    None
+}
+
 /// Spawns a background thread that polls the system clipboard.
 /// Uses the macOS pasteboard changeCount to avoid reading/hashing while idle.
 /// Returns the shared `LastHash` so other commands can update it.
@@ -178,79 +246,74 @@ pub fn start_polling(app: AppHandle, db: Arc<Database>, paused: Arc<AtomicBool>)
 
             let current_hash = hash_for_thread.lock().unwrap().clone();
 
-            // Prefer text. Only probe image when text is absent.
-            match clipboard.get_text() {
-                Ok(text) if !text.trim().is_empty() => {
-                    let h = hash_content(text.as_bytes());
-                    if h != current_hash {
-                        *hash_for_thread.lock().unwrap() = h.clone();
+            // Prefer real pasteboard file URLs, then plain text. Only probe image when both are absent.
+            let file_urls = pasteboard_file_paths();
+            let text = if file_urls.is_some() {
+                None
+            } else {
+                clipboard.get_text().ok()
+            };
 
-                        let content_type = if text.lines().all(|l| {
-                            let trimmed = l.trim();
-                            !trimmed.is_empty() && std::path::Path::new(trimmed).exists()
-                        }) {
-                            "file"
-                        } else {
-                            "text"
-                        };
+            if let Some((content, content_type)) = classify_clipboard_entry(file_urls, text) {
+                let h = hash_content(content.as_bytes());
+                if h != current_hash {
+                    *hash_for_thread.lock().unwrap() = h.clone();
 
-                        if let Err(e) = db.insert_entry(&text, content_type, &h, None) {
-                            log::error!("DB insert error: {}", e);
-                        } else {
-                            let _ = app.emit("clipboard-changed", ());
-                        }
-                        trim_if_needed(&db);
+                    if let Err(e) = db.insert_entry(&content, content_type, &h, None) {
+                        log::error!("DB insert error: {}", e);
+                    } else {
+                        let _ = app.emit("clipboard-changed", ());
                     }
+                    trim_if_needed(&db);
                 }
-                _ => {
-                    if let Ok(img) = clipboard.get_image() {
-                        // Fingerprint the original pasteboard image for dedup, then
-                        // downscale if needed. Previously we skipped anything over
-                        // MAX_IMAGE_BYTES — Retina screenshots never appeared.
-                        let h = fingerprint_image(img.width, img.height, &img.bytes);
-                        if h == current_hash {
-                            continue;
-                        }
-                        *hash_for_thread.lock().unwrap() = h.clone();
+            } else {
+                if let Ok(img) = clipboard.get_image() {
+                    // Fingerprint the original pasteboard image for dedup, then
+                    // downscale if needed. Previously we skipped anything over
+                    // MAX_IMAGE_BYTES — Retina screenshots never appeared.
+                    let h = fingerprint_image(img.width, img.height, &img.bytes);
+                    if h == current_hash {
+                        continue;
+                    }
+                    *hash_for_thread.lock().unwrap() = h.clone();
 
-                        match prepare_clipboard_image(
-                            img.width as u32,
-                            img.height as u32,
-                            &img.bytes,
-                            MAX_IMAGE_BYTES,
-                            MAX_STORED_PNG_BYTES,
-                        ) {
-                            Ok(prepared) => {
-                                if prepared.downscaled {
-                                    log::info!(
-                                        "Downscaled clipboard image {}x{} → {}x{} for storage",
-                                        img.width,
-                                        img.height,
-                                        prepared.width,
-                                        prepared.height
-                                    );
-                                }
-                                if prepared.thumbnail_only {
-                                    log::warn!(
-                                        "Stored thumbnail only for large PNG ({}x{})",
-                                        prepared.width,
-                                        prepared.height
-                                    );
-                                }
-                                if let Err(e) = db.insert_entry(
-                                    &prepared.content,
-                                    "image",
-                                    &h,
-                                    prepared.thumbnail.as_deref(),
-                                ) {
-                                    log::error!("DB insert error (image): {}", e);
-                                } else {
-                                    let _ = app.emit("clipboard-changed", ());
-                                }
-                                trim_if_needed(&db);
+                    match prepare_clipboard_image(
+                        img.width as u32,
+                        img.height as u32,
+                        &img.bytes,
+                        MAX_IMAGE_BYTES,
+                        MAX_STORED_PNG_BYTES,
+                    ) {
+                        Ok(prepared) => {
+                            if prepared.downscaled {
+                                log::info!(
+                                    "Downscaled clipboard image {}x{} → {}x{} for storage",
+                                    img.width,
+                                    img.height,
+                                    prepared.width,
+                                    prepared.height
+                                );
                             }
-                            Err(e) => log::error!("Image prepare failed: {}", e),
+                            if prepared.thumbnail_only {
+                                log::warn!(
+                                    "Stored thumbnail only for large PNG ({}x{})",
+                                    prepared.width,
+                                    prepared.height
+                                );
+                            }
+                            if let Err(e) = db.insert_entry(
+                                &prepared.content,
+                                "image",
+                                &h,
+                                prepared.thumbnail.as_deref(),
+                            ) {
+                                log::error!("DB insert error (image): {}", e);
+                            } else {
+                                let _ = app.emit("clipboard-changed", ());
+                            }
+                            trim_if_needed(&db);
                         }
+                        Err(e) => log::error!("Image prepare failed: {}", e),
                     }
                 }
             }
@@ -456,5 +519,39 @@ mod tests {
             (orig_aspect - new_aspect).abs() < 0.05,
             "aspect {orig_aspect} vs {new_aspect}"
         );
+    }
+
+    /// Regression: plain clipboard text containing an existing filesystem path
+    /// (e.g. a copied SSH key path) must NEVER be stored as `content_type = "file"`.
+    #[test]
+    fn plain_text_with_existing_path_is_classified_as_text() {
+        let dir = std::env::temp_dir().join(format!("macopy-clip-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_file = dir.join("id_ed25519");
+        std::fs::write(&key_file, b"PRIVATE KEY").unwrap();
+        let path_str = key_file.to_string_lossy().into_owned();
+
+        let (content, kind) = classify_clipboard_entry(None, Some(path_str.clone())).unwrap();
+        assert_eq!(content, path_str);
+        assert_eq!(kind, "text");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn real_pasteboard_file_urls_are_classified_as_file() {
+        let (content, kind) = classify_clipboard_entry(
+            Some(vec!["/Users/demo/Downloads/report.pdf".into()]),
+            Some("report.pdf".into()),
+        )
+        .unwrap();
+        assert_eq!(content, "/Users/demo/Downloads/report.pdf");
+        assert_eq!(kind, "file");
+    }
+
+    #[test]
+    fn whitespace_only_text_and_no_file_urls_returns_none() {
+        assert!(classify_clipboard_entry(None, Some("   \n\t  ".into())).is_none());
+        assert!(classify_clipboard_entry(Some(vec!["  ".into()]), None).is_none());
     }
 }
