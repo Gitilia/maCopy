@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod downloads;
 mod drag_out;
+mod effects;
 mod image_util;
 mod redact;
 
