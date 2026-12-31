@@ -1,16 +1,40 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import { makeEntry, makeSettings, resetIdCounter } from "./test/factories";
+import type { TauriBridge } from "./tauriBridge";
 
-const mockInvoke = vi.mocked(invoke);
+function makeFakeBridge(
+  invokeImpl?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+) {
+  const invoke = vi.fn(
+    invokeImpl ??
+      (async () => undefined)
+  );
+  const bridge: TauriBridge = {
+    invoke: invoke as TauriBridge["invoke"],
+    listen: vi.fn(async () => () => {}),
+    getCurrentWindow: () => ({
+      hide: vi.fn(async () => undefined),
+      show: vi.fn(async () => undefined),
+      innerSize: vi.fn(async () => ({ width: 840, height: 1120 })),
+      scaleFactor: vi.fn(async () => 2),
+      onFocusChanged: vi.fn(async () => () => {}),
+    }),
+    autostart: {
+      enable: vi.fn(async () => undefined),
+      disable: vi.fn(async () => undefined),
+      isEnabled: vi.fn(async () => false),
+    },
+  };
+  return { bridge, invoke };
+}
 
-function mockTauriCommands(
+function makeCommandBridge(
   entries = [makeEntry({ content: "First" }), makeEntry({ content: "Second" })],
   settings = makeSettings()
 ) {
-  mockInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+  return makeFakeBridge(async (cmd: string, args?: Record<string, unknown>) => {
     switch (cmd) {
       case "get_entries":
       case "search_entries":
@@ -53,8 +77,8 @@ describe("App", () => {
   });
 
   it("renders the search bar and items bar", async () => {
-    mockTauriCommands();
-    render(<App />);
+    const { bridge } = makeCommandBridge();
+    render(<App bridge={bridge} />);
     await waitFor(() => {
       expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
     });
@@ -62,9 +86,9 @@ describe("App", () => {
 
   it("loads and displays entries from backend", async () => {
     const entries = [makeEntry({ content: "Alpha" }), makeEntry({ content: "Beta" })];
-    mockTauriCommands(entries);
+    const { bridge } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Alpha")).toBeInTheDocument();
@@ -74,9 +98,9 @@ describe("App", () => {
 
   it("shows entry count in footer", async () => {
     const entries = [makeEntry({ content: "A" }), makeEntry({ content: "B" }), makeEntry({ content: "C" })];
-    mockTauriCommands(entries);
+    const { bridge } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("3 items")).toBeInTheDocument();
@@ -85,9 +109,9 @@ describe("App", () => {
 
   it("invokes paste_and_refocus with content when clicking an entry", async () => {
     const entries = [makeEntry({ content: "Click me" })];
-    mockTauriCommands(entries);
+    const { bridge, invoke } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Click me")).toBeInTheDocument();
@@ -97,7 +121,7 @@ describe("App", () => {
     fireEvent.pointerUp(screen.getByText("Click me"));
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("paste_and_refocus", {
+      expect(invoke).toHaveBeenCalledWith("paste_and_refocus", {
         content: "Click me",
         contentType: "text",
       });
@@ -106,9 +130,9 @@ describe("App", () => {
 
   it("starts native drag instead of paste when the pointer moves", async () => {
     const entries = [makeEntry({ content: "Drag me" })];
-    mockTauriCommands(entries);
+    const { bridge, invoke } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Drag me")).toBeInTheDocument();
@@ -119,18 +143,18 @@ describe("App", () => {
     fireEvent.pointerMove(el, { clientX: 40, clientY: 10 });
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("start_item_drag", { id: entries[0].id });
+      expect(invoke).toHaveBeenCalledWith("start_item_drag", { id: entries[0].id });
     });
 
     fireEvent.pointerUp(el);
-    expect(mockInvoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
   });
 
   it("invokes copy_to_clipboard (not paste_and_refocus) from the Copy context menu action", async () => {
     const entries = [makeEntry({ content: "Copy me" })];
-    mockTauriCommands(entries);
+    const { bridge, invoke } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Copy me")).toBeInTheDocument();
@@ -140,19 +164,19 @@ describe("App", () => {
     fireEvent.mouseDown(await screen.findByText("Copy"));
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("copy_to_clipboard", {
+      expect(invoke).toHaveBeenCalledWith("copy_to_clipboard", {
         content: "Copy me",
         contentType: "text",
       });
     });
-    expect(mockInvoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("paste_and_refocus", expect.anything());
   });
 
   it("invokes toggle_pin from the Pin context menu action", async () => {
     const entries = [makeEntry({ content: "Pin me", pinned: false })];
-    mockTauriCommands(entries);
+    const { bridge, invoke } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Pin me")).toBeInTheDocument();
@@ -169,15 +193,15 @@ describe("App", () => {
     fireEvent.mouseDown(screen.getByText("Pin"));
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("toggle_pin", { id: entries[0].id });
+      expect(invoke).toHaveBeenCalledWith("toggle_pin", { id: entries[0].id });
     });
   });
 
   it("invokes delete_entry from the Delete context menu action", async () => {
     const entries = [makeEntry({ content: "Trash me" })];
-    mockTauriCommands(entries);
+    const { bridge, invoke } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Trash me")).toBeInTheDocument();
@@ -187,15 +211,15 @@ describe("App", () => {
     fireEvent.mouseDown(await screen.findByText("Delete"));
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("delete_entry", { id: entries[0].id });
+      expect(invoke).toHaveBeenCalledWith("delete_entry", { id: entries[0].id });
     });
   });
 
   it("keeps the context menu open through the Control+click trailing click", async () => {
     const entries = [makeEntry({ content: "Stay open" })];
-    mockTauriCommands(entries);
+    const { bridge } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Stay open")).toBeInTheDocument();
@@ -217,8 +241,8 @@ describe("App", () => {
   });
 
   it("shows empty state text when there are no entries", async () => {
-    mockTauriCommands([]);
-    render(<App />);
+    const { bridge } = makeCommandBridge([]);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("No clipboard history")).toBeInTheDocument();
@@ -232,23 +256,25 @@ describe("App", () => {
     ];
     const hits = [all[0]];
 
-    mockInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
-      switch (cmd) {
-        case "get_entries":
-          return all;
-        case "search_entries":
-          expect(args?.query).toBe("/idobkin");
-          return hits;
-        case "get_settings":
-          return makeSettings();
-        case "latest_entry_id":
-          return all[0]?.id ?? null;
-        default:
-          return undefined;
+    const { bridge, invoke } = makeFakeBridge(
+      async (cmd: string, args?: Record<string, unknown>) => {
+        switch (cmd) {
+          case "get_entries":
+            return all;
+          case "search_entries":
+            expect(args?.query).toBe("/idobkin");
+            return hits;
+          case "get_settings":
+            return makeSettings();
+          case "latest_entry_id":
+            return all[0]?.id ?? null;
+          default:
+            return undefined;
+        }
       }
-    });
+    );
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Synonyms")).toBeInTheDocument();
@@ -263,7 +289,7 @@ describe("App", () => {
     });
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("search_entries", {
+      expect(invoke).toHaveBeenCalledWith("search_entries", {
         query: "/idobkin",
         limit: 150,
       });
@@ -275,12 +301,12 @@ describe("App", () => {
   it("clears the list when search_entries fails instead of keeping stale results", async () => {
     const all = [makeEntry({ content: "Synonyms" }), makeEntry({ content: "Magnet Math" })];
 
-    mockInvoke.mockImplementation(async (cmd: string) => {
+    const { bridge } = makeFakeBridge(async (cmd: string) => {
       switch (cmd) {
         case "get_entries":
           return all;
         case "search_entries":
-          throw new Error("fts5: syntax error near \"/\"");
+          throw new Error('fts5: syntax error near "/"');
         case "get_settings":
           return makeSettings();
         case "latest_entry_id":
@@ -290,7 +316,7 @@ describe("App", () => {
       }
     });
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("Synonyms")).toBeInTheDocument();
@@ -311,8 +337,8 @@ describe("App", () => {
   });
 
   it("shows settings panel when settings are opened", async () => {
-    mockTauriCommands();
-    render(<App />);
+    const { bridge } = makeCommandBridge();
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText("Search…")).toBeInTheDocument();
@@ -321,9 +347,9 @@ describe("App", () => {
 
   it("invokes delete_entry when delete key is pressed on selected items", async () => {
     const entries = [makeEntry({ content: "To delete" })];
-    mockTauriCommands(entries);
+    const { bridge, invoke } = makeCommandBridge(entries);
 
-    render(<App />);
+    render(<App bridge={bridge} />);
 
     await waitFor(() => {
       expect(screen.getByText("To delete")).toBeInTheDocument();
@@ -333,18 +359,16 @@ describe("App", () => {
     fireEvent.pointerDown(screen.getByText("To delete"), { metaKey: true, button: 0 });
 
     // Clear the mock calls from setup
-    mockInvoke.mockClear();
-    mockTauriCommands(entries);
+    invoke.mockClear();
 
     // Fire Backspace with focus NOT on input
-    // Blur the input first
     const input = screen.getByPlaceholderText("Search…");
     input.blur();
 
     fireEvent.keyDown(window, { key: "Backspace" });
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("delete_entry", { id: entries[0].id });
+      expect(invoke).toHaveBeenCalledWith("delete_entry", { id: entries[0].id });
     });
   });
 });

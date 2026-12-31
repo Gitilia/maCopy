@@ -1,7 +1,4 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import SearchBar from "./components/SearchBar";
 import ClipboardList from "./components/ClipboardList";
 import SettingsPanel from "./components/SettingsPanel";
@@ -9,12 +6,30 @@ import ContextMenu from "./components/ContextMenu";
 import type { ClipboardEntry, Settings } from "./types";
 import { DISPLAY_LIMIT } from "./types";
 import { applyTransform, type TransformId } from "./transforms";
+import { defaultTauriBridge, type TauriBridge } from "./tauriBridge";
 
 function entriesFingerprint(entries: ClipboardEntry[]): string {
   return entries.map((e) => `${e.id}:${e.pinned ? 1 : 0}:${e.content_hash}`).join("|");
 }
 
-export default function App() {
+export default function App({ bridge = defaultTauriBridge }: { bridge?: TauriBridge } = {}) {
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
+  const invoke = useCallback<TauriBridge["invoke"]>(
+    (cmd, args) =>
+      args === undefined
+        ? bridgeRef.current.invoke(cmd)
+        : bridgeRef.current.invoke(cmd, args),
+    []
+  );
+  const listen = useCallback<TauriBridge["listen"]>(
+    (event, handler) => bridgeRef.current.listen(event, handler),
+    []
+  );
+  const getCurrentWindow = useCallback<TauriBridge["getCurrentWindow"]>(
+    () => bridgeRef.current.getCurrentWindow(),
+    []
+  );
   const [entries, setEntries] = useState<ClipboardEntry[]>([]);
   const [query, setQuery] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -348,6 +363,7 @@ export default function App() {
       {showSettings && settings ? (
         <SettingsPanel
           settings={settings}
+          bridge={bridge}
           onClose={() => setShowSettings(false)}
           onUpdate={(s) => {
             setSettings(s);
