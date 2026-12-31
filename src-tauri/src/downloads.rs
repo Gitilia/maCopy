@@ -5,14 +5,15 @@
 
 use crate::clipboard::{hash_content, prepare_clipboard_image, MAX_IMAGE_BYTES, MAX_STORED_PNG_BYTES};
 use crate::db::Database;
+use crate::effects::{Clock, SystemClock};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-const STABLE_FOR: Duration = Duration::from_millis(900);
+const STABLE_FOR_MS: u64 = 900;
 const POLL_EVERY: Duration = Duration::from_millis(1000);
 const MAX_READ_BYTES: u64 = 40 * 1024 * 1024;
 
@@ -53,6 +54,61 @@ pub fn download_hash(path: &Path, size: u64, mtime_secs: u64) -> String {
     hash_content(format!("{}:{size}:{mtime_secs}", path.display()).as_bytes())
 }
 
+/// Pure stability/debounce state machine driven by an explicit `Clock`.
+pub struct DownloadTracker {
+    known: HashSet<PathBuf>,
+    pending: HashMap<PathBuf, (u64, u64)>,
+}
+
+impl DownloadTracker {
+    pub fn new(initial_known: HashSet<PathBuf>) -> Self {
+        Self {
+            known: initial_known,
+            pending: HashMap::new(),
+        }
+    }
+
+    /// Process one directory listing snapshot and return newly stabilized `(path, size, mtime_secs)`.
+    pub fn poll_step<C: Clock>(
+        &mut self,
+        entries: &[(PathBuf, u64, u64)],
+        clock: &C,
+    ) -> Vec<(PathBuf, u64, u64)> {
+        let now_ms = clock.monotonic_ms();
+        let mut alive: HashSet<PathBuf> = HashSet::with_capacity(entries.len());
+        let mut ready: Vec<(PathBuf, u64, u64)> = Vec::new();
+
+        for (path, size, mtime) in entries {
+            alive.insert(path.clone());
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default();
+            if skip_download_name(&name) || *size == 0 || self.known.contains(path) {
+                continue;
+            }
+            match self.pending.get(path) {
+                Some((old_size, since_ms))
+                    if *old_size == *size && now_ms.saturating_sub(*since_ms) >= STABLE_FOR_MS =>
+                {
+                    self.pending.remove(path);
+                    self.known.insert(path.clone());
+                    ready.push((path.clone(), *size, *mtime));
+                }
+                Some((old_size, _)) if *old_size == *size => {}
+                _ => {
+                    self.pending.insert(path.clone(), (*size, now_ms));
+                }
+            }
+        }
+
+        self.known.retain(|p| alive.contains(p));
+        self.pending
+            .retain(|p, _| alive.contains(p) && !self.known.contains(p));
+        ready
+    }
+}
+
 pub fn start_polling(
     app: AppHandle,
     db: Arc<Database>,
@@ -65,8 +121,8 @@ pub fn start_polling(
             return;
         };
 
-        let mut known = snapshot_paths(&dir);
-        let mut pending: HashMap<PathBuf, (u64, Instant)> = HashMap::new();
+        let clock = SystemClock;
+        let mut tracker = DownloadTracker::new(snapshot_paths(&dir));
 
         loop {
             std::thread::sleep(POLL_EVERY);
@@ -77,54 +133,31 @@ pub fn start_polling(
                 continue;
             }
 
-            let mut alive: HashSet<PathBuf> = HashSet::new();
-            let Ok(entries) = std::fs::read_dir(&dir) else {
+            let Ok(read_dir) = std::fs::read_dir(&dir) else {
                 continue;
             };
 
-            for ent in entries.flatten() {
+            let mut snapshot: Vec<(PathBuf, u64, u64)> = Vec::new();
+            for ent in read_dir.flatten() {
                 let path = ent.path();
-                alive.insert(path.clone());
-                let name = ent.file_name().to_string_lossy().into_owned();
-                if skip_download_name(&name) {
-                    continue;
-                }
                 let Ok(meta) = ent.metadata() else {
                     continue;
                 };
                 if !meta.is_file() {
                     continue;
                 }
-                let size = meta.len();
-                if size == 0 {
-                    continue;
-                }
-
-                if known.contains(&path) {
-                    continue;
-                }
-
-                match pending.get(&path) {
-                    Some((old_size, since)) if *old_size == size && since.elapsed() >= STABLE_FOR => {
-                        pending.remove(&path);
-                        known.insert(path.clone());
-                        match ingest_download(&db, &path, size, mtime_secs(&meta)) {
-                            Ok(true) => {
-                                let _ = app.emit("clipboard-changed", ());
-                            }
-                            Ok(false) => {}
-                            Err(e) => log::warn!("Downloads ingest {}: {}", path.display(), e),
-                        }
-                    }
-                    Some((old_size, _)) if *old_size == size => {}
-                    _ => {
-                        pending.insert(path, (size, Instant::now()));
-                    }
-                }
+                snapshot.push((path, meta.len(), mtime_secs(&meta)));
             }
 
-            known.retain(|p| alive.contains(p));
-            pending.retain(|p, _| alive.contains(p) && !known.contains(p));
+            for (path, size, mtime) in tracker.poll_step(&snapshot, &clock) {
+                match ingest_download(&db, &path, size, mtime) {
+                    Ok(true) => {
+                        let _ = app.emit("clipboard-changed", ());
+                    }
+                    Ok(false) => {}
+                    Err(e) => log::warn!("Downloads ingest {}: {}", path.display(), e),
+                }
+            }
         }
     });
 }
@@ -245,5 +278,37 @@ mod tests {
         assert!(file.content.contains("notes.pdf"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tracker_debounces_downloads_using_fake_clock() {
+        use crate::effects::test_fakes::FakeClock;
+
+        let baseline = PathBuf::from("/Downloads/old.pdf");
+        let fresh = PathBuf::from("/Downloads/report.pdf");
+        let mut tracker = DownloadTracker::new([baseline.clone()].into_iter().collect());
+        let clock = FakeClock::new("2026-12-30T12:00:00Z", 1_000);
+
+        // Baseline file is ignored; new file enters pending.
+        let snap1 = vec![(baseline.clone(), 100, 1), (fresh.clone(), 50, 2)];
+        assert!(tracker.poll_step(&snap1, &clock).is_empty());
+
+        // Still growing resets the 900ms stability timer.
+        clock.advance_ms(600);
+        let snap2 = vec![(baseline.clone(), 100, 1), (fresh.clone(), 120, 2)];
+        assert!(tracker.poll_step(&snap2, &clock).is_empty());
+
+        // Only 500ms at new size -> still pending.
+        clock.advance_ms(500);
+        assert!(tracker.poll_step(&snap2, &clock).is_empty());
+
+        // Reaching 900ms at stable size emits once and marks known.
+        clock.advance_ms(400);
+        let ready = tracker.poll_step(&snap2, &clock);
+        assert_eq!(ready, vec![(fresh.clone(), 120, 2)]);
+
+        // Subsequent poll does not re-emit known file.
+        clock.advance_ms(2_000);
+        assert!(tracker.poll_step(&snap2, &clock).is_empty());
     }
 }

@@ -233,8 +233,25 @@ impl Database {
         content_hash: &str,
         thumbnail: Option<&str>,
     ) -> SqlResult<i64> {
+        self.insert_entry_with_clock(
+            content,
+            content_type,
+            content_hash,
+            thumbnail,
+            &crate::effects::SystemClock,
+        )
+    }
+
+    pub fn insert_entry_with_clock<C: crate::effects::Clock>(
+        &self,
+        content: &str,
+        content_type: &str,
+        content_hash: &str,
+        thumbnail: Option<&str>,
+        clock: &C,
+    ) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = clock.now_rfc3339();
         conn.execute(
             "INSERT INTO clipboard_entries (content, content_type, created_at, pinned, content_hash, thumbnail)
              VALUES (?1, ?2, ?3, 0, ?4, ?5)",
@@ -939,5 +956,18 @@ mod tests {
         assert!(types.contains(&"text"));
         assert!(types.contains(&"image"));
         assert!(types.contains(&"file"));
+    }
+
+    #[test]
+    fn insert_entry_with_clock_uses_injected_timestamp() {
+        use crate::effects::test_fakes::FakeClock;
+
+        let db = test_db();
+        let clock = FakeClock::new("2026-12-30T15:30:00+00:00", 0);
+        let id = db
+            .insert_entry_with_clock("deterministic", "text", "h-clk", None, &clock)
+            .unwrap();
+        let entry = db.get_entry(id).unwrap().unwrap();
+        assert_eq!(entry.created_at, "2026-12-30T15:30:00+00:00");
     }
 }
