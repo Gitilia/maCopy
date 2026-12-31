@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import type { Settings } from "../types";
 import { defaultTauriBridge, type TauriBridge } from "../tauriBridge";
 
@@ -75,8 +75,15 @@ export default function SettingsPanel({
   onUpdate,
   bridge = defaultTauriBridge,
 }: Props) {
-  const { invoke, autostart } = bridge;
-  const { enable, disable, isEnabled } = autostart;
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
+  const invoke = useCallback<TauriBridge["invoke"]>(
+    (cmd, args) => bridgeRef.current.invoke(cmd, args),
+    []
+  );
+  const enable = useCallback(() => bridgeRef.current.autostart.enable(), []);
+  const disable = useCallback(() => bridgeRef.current.autostart.disable(), []);
+  const isEnabled = useCallback(() => bridgeRef.current.autostart.isEnabled(), []);
   const [settings, setSettings] = useState<Settings>(initialSettings);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -305,7 +312,7 @@ function HotkeyRow({
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [recording, onSaved]);
+  }, [recording, onSaved, invoke]);
 
   return (
     <div>

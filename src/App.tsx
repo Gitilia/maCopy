@@ -13,7 +13,20 @@ function entriesFingerprint(entries: ClipboardEntry[]): string {
 }
 
 export default function App({ bridge = defaultTauriBridge }: { bridge?: TauriBridge } = {}) {
-  const { invoke, listen, getCurrentWindow } = bridge;
+  const bridgeRef = useRef(bridge);
+  bridgeRef.current = bridge;
+  const invoke = useCallback<TauriBridge["invoke"]>(
+    (cmd, args) => bridgeRef.current.invoke(cmd, args),
+    []
+  );
+  const listen = useCallback<TauriBridge["listen"]>(
+    (event, handler) => bridgeRef.current.listen(event, handler),
+    []
+  );
+  const getCurrentWindow = useCallback<TauriBridge["getCurrentWindow"]>(
+    () => bridgeRef.current.getCurrentWindow(),
+    []
+  );
   const [entries, setEntries] = useState<ClipboardEntry[]>([]);
   const [query, setQuery] = useState("");
   const [showSettings, setShowSettings] = useState(false);
