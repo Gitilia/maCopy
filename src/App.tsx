@@ -16,7 +16,10 @@ export default function App({ bridge = defaultTauriBridge }: { bridge?: TauriBri
   const bridgeRef = useRef(bridge);
   bridgeRef.current = bridge;
   const invoke = useCallback<TauriBridge["invoke"]>(
-    (cmd, args) => bridgeRef.current.invoke(cmd, args),
+    (cmd, args) =>
+      args === undefined
+        ? bridgeRef.current.invoke(cmd)
+        : bridgeRef.current.invoke(cmd, args),
     []
   );
   const listen = useCallback<TauriBridge["listen"]>(

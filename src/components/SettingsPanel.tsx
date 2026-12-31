@@ -78,7 +78,10 @@ export default function SettingsPanel({
   const bridgeRef = useRef(bridge);
   bridgeRef.current = bridge;
   const invoke = useCallback<TauriBridge["invoke"]>(
-    (cmd, args) => bridgeRef.current.invoke(cmd, args),
+    (cmd, args) =>
+      args === undefined
+        ? bridgeRef.current.invoke(cmd)
+        : bridgeRef.current.invoke(cmd, args),
     []
   );
   const enable = useCallback(() => bridgeRef.current.autostart.enable(), []);
