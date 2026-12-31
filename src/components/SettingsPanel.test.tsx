@@ -1,10 +1,28 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
 import SettingsPanel from "./SettingsPanel";
 import { makeSettings } from "../test/factories";
+import type { TauriBridge } from "../tauriBridge";
 
-const mockInvoke = vi.mocked(invoke);
+function makeSettingsBridge() {
+  const invoke = vi.fn(async () => makeSettings() as unknown);
+  const enable = vi.fn(async () => undefined);
+  const disable = vi.fn(async () => undefined);
+  const isEnabled = vi.fn(async () => false);
+  const bridge: TauriBridge = {
+    invoke: invoke as TauriBridge["invoke"],
+    listen: vi.fn(async () => () => {}),
+    getCurrentWindow: () => ({
+      hide: vi.fn(async () => undefined),
+      show: vi.fn(async () => undefined),
+      innerSize: vi.fn(async () => ({ width: 840, height: 1120 })),
+      scaleFactor: vi.fn(async () => 2),
+      onFocusChanged: vi.fn(async () => () => {}),
+    }),
+    autostart: { enable, disable, isEnabled },
+  };
+  return { bridge, invoke, enable, disable, isEnabled };
+}
 
 describe("SettingsPanel", () => {
   const defaultProps = {
@@ -15,31 +33,35 @@ describe("SettingsPanel", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockInvoke.mockResolvedValue(makeSettings());
   });
 
   it("renders the settings title", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Settings")).toBeInTheDocument();
   });
 
   it("shows launch at login toggle", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Launch at login")).toBeInTheDocument();
   });
 
   it("shows show images toggle", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Show image previews")).toBeInTheDocument();
   });
 
   it("shows capture Downloads toggle", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Capture Downloads folder")).toBeInTheDocument();
   });
 
   it("shows max history buttons", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("1K")).toBeInTheDocument();
     expect(screen.getByText("5K")).toBeInTheDocument();
     expect(screen.getByText("10K")).toBeInTheDocument();
@@ -47,36 +69,40 @@ describe("SettingsPanel", () => {
   });
 
   it("shows window position buttons", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Near cursor")).toBeInTheDocument();
     expect(screen.getByText("Center")).toBeInTheDocument();
     expect(screen.getByText("Top right")).toBeInTheDocument();
   });
 
   it("highlights current max history value", () => {
+    const { bridge } = makeSettingsBridge();
     const settings = makeSettings({ max_history: 50000 });
-    render(<SettingsPanel {...defaultProps} settings={settings} />);
+    render(<SettingsPanel {...defaultProps} settings={settings} bridge={bridge} />);
     const btn = screen.getByText("50K");
     expect(btn.className).toContain("bg-accent");
   });
 
   it("calls onClose when close button clicked", () => {
+    const { bridge } = makeSettingsBridge();
     const onClose = vi.fn();
-    render(<SettingsPanel {...defaultProps} onClose={onClose} />);
+    render(<SettingsPanel {...defaultProps} onClose={onClose} bridge={bridge} />);
     const closeBtn = screen.getByText("Settings").parentElement!.querySelector("button")!;
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("invokes set_setting when toggling show_images", async () => {
-    mockInvoke.mockResolvedValue(makeSettings({ show_images: false }));
+    const { bridge, invoke } = makeSettingsBridge();
+    invoke.mockResolvedValue(makeSettings({ show_images: false }));
 
-    render(<SettingsPanel {...defaultProps} />);
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     const switches = screen.getAllByRole("switch");
     fireEvent.click(switches[1]);
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
+      expect(invoke).toHaveBeenCalledWith("set_setting", {
         key: "show_images",
         value: "false",
       });
@@ -84,14 +110,15 @@ describe("SettingsPanel", () => {
   });
 
   it("invokes set_setting when toggling watch_downloads", async () => {
-    mockInvoke.mockResolvedValue(makeSettings({ watch_downloads: false }));
+    const { bridge, invoke } = makeSettingsBridge();
+    invoke.mockResolvedValue(makeSettings({ watch_downloads: false }));
 
-    render(<SettingsPanel {...defaultProps} />);
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     const switches = screen.getAllByRole("switch");
     fireEvent.click(switches[2]);
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
+      expect(invoke).toHaveBeenCalledWith("set_setting", {
         key: "watch_downloads",
         value: "false",
       });
@@ -99,16 +126,16 @@ describe("SettingsPanel", () => {
   });
 
   it("enables macOS autostart when launching at login is turned on", async () => {
-    const { enable } = await import("@tauri-apps/plugin-autostart");
-    mockInvoke.mockResolvedValue(makeSettings({ launch_at_login: true }));
+    const { bridge, invoke, enable } = makeSettingsBridge();
+    invoke.mockResolvedValue(makeSettings({ launch_at_login: true }));
 
-    render(<SettingsPanel {...defaultProps} />);
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     const switches = screen.getAllByRole("switch");
     fireEvent.click(switches[0]);
 
     await waitFor(() => {
       expect(enable).toHaveBeenCalled();
-      expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
+      expect(invoke).toHaveBeenCalledWith("set_setting", {
         key: "launch_at_login",
         value: "true",
       });
@@ -116,13 +143,14 @@ describe("SettingsPanel", () => {
   });
 
   it("invokes set_setting when changing max_history", async () => {
-    mockInvoke.mockResolvedValue(makeSettings({ max_history: 1000 }));
+    const { bridge, invoke } = makeSettingsBridge();
+    invoke.mockResolvedValue(makeSettings({ max_history: 1000 }));
 
-    render(<SettingsPanel {...defaultProps} />);
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     fireEvent.click(screen.getByText("1K"));
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("set_setting", {
+      expect(invoke).toHaveBeenCalledWith("set_setting", {
         key: "max_history",
         value: "1000",
       });
@@ -130,57 +158,64 @@ describe("SettingsPanel", () => {
   });
 
   it("shows the current hotkey formatted with symbols", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Global hotkey")).toBeInTheDocument();
     expect(screen.getByText("⌃`")).toBeInTheDocument();
   });
 
   it("enters recording mode when hotkey button clicked", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     fireEvent.click(screen.getByText("⌃`"));
     expect(screen.getByText("Press shortcut… (Esc to cancel)")).toBeInTheDocument();
   });
 
   it("invokes set_hotkey when a shortcut is recorded", async () => {
-    mockInvoke.mockResolvedValue(makeSettings({ hotkey: "cmd+shift+v" }));
+    const { bridge, invoke } = makeSettingsBridge();
+    invoke.mockResolvedValue(makeSettings({ hotkey: "cmd+shift+v" }));
 
-    render(<SettingsPanel {...defaultProps} />);
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     fireEvent.click(screen.getByText("⌃`"));
     fireEvent.keyDown(window, { code: "KeyV", key: "v", metaKey: true, shiftKey: true });
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("set_hotkey", { hotkey: "cmd+shift+v" });
+      expect(invoke).toHaveBeenCalledWith("set_hotkey", { hotkey: "cmd+shift+v" });
     });
   });
 
   it("cancels recording on Escape", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     fireEvent.click(screen.getByText("⌃`"));
     fireEvent.keyDown(window, { code: "Escape", key: "Escape" });
     expect(screen.getByText("⌃`")).toBeInTheDocument();
   });
 
   it("shows error when no modifier is pressed", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     fireEvent.click(screen.getByText("⌃`"));
     fireEvent.keyDown(window, { code: "KeyV", key: "v" });
     expect(screen.getByText(/Include at least one modifier/)).toBeInTheDocument();
   });
 
   it("shows clear all button", () => {
-    render(<SettingsPanel {...defaultProps} />);
+    const { bridge } = makeSettingsBridge();
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     expect(screen.getByText("Clear All History")).toBeInTheDocument();
   });
 
   it("invokes clear_all on confirm", async () => {
+    const { bridge, invoke } = makeSettingsBridge();
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    mockInvoke.mockResolvedValue(undefined);
+    invoke.mockResolvedValue(undefined);
 
-    render(<SettingsPanel {...defaultProps} />);
+    render(<SettingsPanel {...defaultProps} bridge={bridge} />);
     fireEvent.click(screen.getByText("Clear All History"));
 
     await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("clear_all");
+      expect(invoke).toHaveBeenCalledWith("clear_all");
     });
   });
 });

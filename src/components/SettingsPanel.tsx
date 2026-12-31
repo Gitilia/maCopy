@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import type { Settings } from "../types";
+import { defaultTauriBridge, type TauriBridge } from "../tauriBridge";
 
 /** Map a KeyboardEvent.code to the token used in hotkey strings (e.g. "v", "`", "f5"). */
 function codeToToken(code: string): string | null {
@@ -56,6 +55,7 @@ interface Props {
   settings: Settings;
   onClose: () => void;
   onUpdate: (settings: Settings) => void;
+  bridge?: TauriBridge;
 }
 
 const HISTORY_OPTIONS = [1000, 5000, 10000, 50000];
@@ -69,7 +69,14 @@ const POSITION_OPTIONS: { value: string; label: string }[] = [
   { value: "bottom-left", label: "Bottom left" },
 ];
 
-export default function SettingsPanel({ settings: initialSettings, onClose, onUpdate }: Props) {
+export default function SettingsPanel({
+  settings: initialSettings,
+  onClose,
+  onUpdate,
+  bridge = defaultTauriBridge,
+}: Props) {
+  const { invoke, autostart } = bridge;
+  const { enable, disable, isEnabled } = autostart;
   const [settings, setSettings] = useState<Settings>(initialSettings);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -177,6 +184,7 @@ export default function SettingsPanel({ settings: initialSettings, onClose, onUp
 
         <HotkeyRow
           hotkey={settings.hotkey}
+          invoke={invoke}
           onSaved={(updated) => {
             setSettings(updated);
             onUpdate(updated);
@@ -248,9 +256,11 @@ function parseSettingValue(key: string, value: string): unknown {
 
 function HotkeyRow({
   hotkey,
+  invoke,
   onSaved,
 }: {
   hotkey: string;
+  invoke: TauriBridge["invoke"];
   onSaved: (settings: Settings) => void;
 }) {
   const [recording, setRecording] = useState(false);
